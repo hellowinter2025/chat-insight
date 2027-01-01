@@ -2,6 +2,7 @@ using System.Text.Json.Nodes;
 using System.Windows;
 using System.Windows.Controls;
 using System.Windows.Controls.Primitives;
+using System.Windows.Input;
 using System.Windows.Media;
 
 namespace ChatInsight;
@@ -113,8 +114,12 @@ public partial class MainWindow
         var start = Named(new DatePicker { SelectedDate = new DateTime(last.Value.Year, 1, 1), Width = 160 }, "开始日期");
         var end = Named(new DatePicker { SelectedDate = last, Width = 160 }, "结束日期");
         var ai = new CheckBox { Content = "使用外部 AI 点评（会向配置的服务发送分析数据）", Margin = new Thickness(0, 8, 0, 10) };
-        var limit = Choice("排行人数", ["5", "10", "20", "30", "50", "100"], 2);
-        var ranking = Row(Text("排行人数"), limit);
+        var limit = Named(new TextBox { Text = "20", MinHeight = 34, Width = 96, VerticalContentAlignment = VerticalAlignment.Center }, "排行人数");
+        limit.PreviewTextInput += (_, e) =>
+        {
+            foreach (char c in e.Text) if (!char.IsDigit(c)) { e.Handled = true; return; }
+        };
+        var ranking = Row(Text("排行人数"), limit, Hint("默认 20，可输入 5–100 的整数（群聊 5–50）"));
         var targets = Selector("报告对象");
         var filter = Field("搜索名称或账号");
         var count = Hint("");
@@ -140,8 +145,7 @@ public partial class MainWindow
             ai.Visibility = group ? Visibility.Collapsed : Visibility.Visible;
             if (group) ai.IsChecked = false;
             ai.Content = kind == 1 ? "使用外部 AI 点评（会发送私聊文本样本）" : "使用外部 AI 点评（只发送统计摘要）";
-            limit.ItemsSource = group ? new[] { "5", "10", "20", "30", "50" } : ["5", "10", "20", "30", "50", "100"];
-            limit.SelectedIndex = 2;
+            if (group && int.TryParse(limit.Text.Trim(), out var current) && current > 50) limit.Text = "50";
             explain.Text = kind switch {
                 0 => "统计全部私聊、你发出的群消息，以及 80 人以内群聊中其他人的消息。",
                 1 => "选择一位联系人，仅分析你们之间的私聊。",
@@ -176,9 +180,14 @@ public partial class MainWindow
         {
             if (start.SelectedDate == null || end.SelectedDate == null || start.SelectedDate > end.SelectedDate)
                 throw new ArgumentException("请检查日期范围，开始日期不能晚于结束日期。");
+            if (!int.TryParse(limit.Text.Trim(), out var rankingLimit))
+                throw new ArgumentException("排行人数请输入整数，例如 20。");
+            bool groupReport = type.SelectedIndex == 2;
+            if (rankingLimit < 5 || rankingLimit > (groupReport ? 50 : 100))
+                throw new ArgumentException(groupReport ? "群聊报告的排行人数需在 5–50 之间。" : "排行人数需在 5–100 之间。");
             var payload = new Dictionary<string, object> {
                 ["start_date"] = Day(start.SelectedDate), ["end_date"] = Day(end.SelectedDate),
-                ["ranking_limit"] = int.Parse((string)limit.SelectedItem), ["enable_ai"] = ai.IsChecked == true
+                ["ranking_limit"] = rankingLimit, ["enable_ai"] = ai.IsChecked == true
             };
             string id;
             if (type.SelectedIndex == 0)
