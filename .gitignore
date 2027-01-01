@@ -1,0 +1,59 @@
+# ---------------------------------------------------------------------------
+# Chat Insight · Git ignore (source-only public repository)
+# Runtime data, personal config, credentials and generated output never ship.
+# ---------------------------------------------------------------------------
+
+# --- Runtime data & databases ---
+chat_analyzer.db
+*.db
+*.db-shm
+*.db-wal
+*.sqlite
+*.sqlite3
+data/
+exports/
+导出图片/
+logs/
+backups/
+server_run.log
+
+# --- Personal configuration & secrets ---
+config.json
+ai_config.json
+ai_prompts.json
+*.key
+*.pem
+.env
+.env.*
+
+# --- Archives / large media / exports ---
+*.rar
+*.zip
+*.7z
+*.log
+
+# --- Python ---
+__pycache__/
+*.py[cod]
+*$py.class
+.venv/
+venv/
+env/
+.pytest_cache/
+.mypy_cache/
+.ruff_cache/
+*.egg-info/
+
+# --- Editors / OS ---
+.vscode/
+.idea/
+.DS_Store
+Thumbs.db
+desktop.ini
+*.swp
+
+# --- Local temp / scratch ---
+_tmp_*
+_work/
+*.tmp
+*.bak

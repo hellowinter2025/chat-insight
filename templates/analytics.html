@@ -1,0 +1,64 @@
+{% extends "base.html" %}
+{% set active_page = 'analytics' %}
+{% block title %}统计分析 - Chat Insight{% endblock %}
+{% block page_title %}统计分析{% endblock %}
+{% block page_subtitle %}洞察聊天作息规律、星期节奏与高频词汇{% endblock %}
+{% block actions %}
+<button class="btn btn-outline-secondary" type="button" data-action="reload-analytics"><i class="bi bi-arrow-clockwise me-1"></i>重新加载</button>
+{% endblock %}
+{% block content %}
+<section class="kpi-grid mb-4" id="analytics-summary">
+    <article class="kpi-card">
+        <div class="kpi-top"><span class="kpi-label">一天中最活跃时刻</span><div class="kpi-icon indigo"><i class="bi bi-clock-history"></i></div></div>
+        <div class="kpi-value" id="stat-peak-hour">—</div>
+        <div class="kpi-foot"><span id="stat-peak-hour-count">小时分布加载中</span></div>
+    </article>
+    <article class="kpi-card">
+        <div class="kpi-top"><span class="kpi-label">一周中最活跃日</span><div class="kpi-icon emerald"><i class="bi bi-calendar2-week"></i></div></div>
+        <div class="kpi-value" id="stat-peak-day">—</div>
+        <div class="kpi-foot"><span id="stat-peak-day-count">星期分布加载中</span></div>
+    </article>
+    <article class="kpi-card">
+        <div class="kpi-top"><span class="kpi-label">深夜消息占比（23–05 时）</span><div class="kpi-icon sky"><i class="bi bi-moon-stars"></i></div></div>
+        <div class="kpi-value" id="stat-night-ratio">—</div>
+        <div class="kpi-foot"><span>夜猫子指数参考</span></div>
+    </article>
+    <article class="kpi-card">
+        <div class="kpi-top"><span class="kpi-label">词频分析方式</span><div class="kpi-icon amber"><i class="bi bi-gear-wide-connected"></i></div></div>
+        <div class="d-flex gap-2 align-items-center mt-1">
+            <select class="form-select form-select-sm" id="keyword-method" style="max-width:185px">
+                <option value="jieba">Jieba 分词（推荐）</option>
+                <option value="simple">简单词频（秒出）</option>
+            </select>
+            <button class="btn btn-sm btn-primary text-nowrap" data-action="reload-keywords">统计</button>
+        </div>
+        <div class="kpi-foot"><span>首次分词约数秒，结果自动缓存</span></div>
+    </article>
+</section>
+<p class="text-muted small mb-3" style="line-height:1.65"><i class="bi bi-info-circle me-1"></i>统计口径：本页图表均来自数据库全量原始消息（包含 &gt;80 人大群他人发言，不按年度报告 80 人规则过滤，跨全部已导入日期，非仅我发的消息）。深夜占比指小时 ≥23 或 ≤5（即 23:00–05:59）的消息条数占全部消息条数比例。</p>
+
+<section class="panel-card">
+    <ul class="nav nav-pills mb-4" role="tablist">
+        <li class="nav-item"><button class="nav-link active" data-bs-toggle="pill" data-bs-target="#hourly-tab" type="button"><i class="bi bi-bar-chart me-1"></i>24 小时分布</button></li>
+        <li class="nav-item"><button class="nav-link" data-bs-toggle="pill" data-bs-target="#weekly-tab" type="button"><i class="bi bi-calendar-week me-1"></i>星期分布</button></li>
+        <li class="nav-item"><button class="nav-link" data-bs-toggle="pill" data-bs-target="#keywords-tab" type="button"><i class="bi bi-cloud me-1"></i>高频关键词</button></li>
+    </ul>
+    <div class="tab-content">
+        <div class="tab-pane fade show active" id="hourly-tab">
+            <div class="text-muted small mb-2">口径：全量原始消息（含大小群他人发言）按本地 0–23 点小时汇总条数。</div>
+            <div class="chart-box tall"><canvas id="hourly-chart"></canvas></div>
+        </div>
+        <div class="tab-pane fade" id="weekly-tab">
+            <div class="text-muted small mb-2">口径：全量原始消息按星期汇总（周一至周日），跨全部日期累加，不按单周去重。</div>
+            <div class="chart-box tall"><canvas id="weekly-chart"></canvas></div>
+        </div>
+        <div class="tab-pane fade" id="keywords-tab">
+            <div class="d-flex justify-content-between align-items-center flex-wrap gap-2 mb-3">
+                <span class="text-muted small">字号大小对数映射词频权重，悬停可查看具体次数<br><small>口径：仅统计 message_type='text' 的消息（不含引用回复与大小群过滤，含大群文本）；按时间从新到旧最多取前 12 万条，jieba 分词再按约 180 万字符预算截断（简单词频约 400 万字符），故更偏向近期聊天内容</small></span>
+                <span class="text-muted small" id="keywords-count-label"></span>
+            </div>
+            <div id="keywords-list" class="keyword-cloud"><span class="text-muted">点击上方“统计”或稍候自动加载…</span></div>
+        </div>
+    </div>
+</section>
+{% endblock %}

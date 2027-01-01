@@ -1,0 +1,187 @@
+{% extends "base.html" %}
+{% set active_page = 'import' %}
+{% block title %}数据同步与导入 - Chat Insight{% endblock %}
+{% block page_title %}数据同步与导入{% endblock %}
+{% block page_subtitle %}微信通过 Moect、QQ 通过 QCE 本地直连同步（QQ 只读本机缓存、不拉云端漫游），免手动导出{% endblock %}
+{% block content %}
+<ul class="nav nav-pills mb-4" role="tablist">
+    <li class="nav-item" role="presentation">
+        <button class="nav-link active" id="tab-wechat-btn" data-bs-toggle="pill" data-bs-target="#pane-wechat" type="button" role="tab">
+            <i class="bi bi-wechat me-1 text-success"></i>微信 · Moect 直连
+        </button>
+    </li>
+    <li class="nav-item" role="presentation">
+        <button class="nav-link" id="tab-qq-btn" data-bs-toggle="pill" data-bs-target="#pane-qq" type="button" role="tab">
+            <i class="bi bi-tencent-qq me-1 text-primary"></i>QQ · QCE 直连<span class="badge badge-soft-info ms-2">免导出</span>
+        </button>
+    </li>
+</ul>
+
+<div class="tab-content">
+    <!-- ==================== 微信 Moect ==================== -->
+    <div class="tab-pane fade show active" id="pane-wechat" role="tabpanel" aria-labelledby="tab-wechat-btn">
+        <section class="panel-card">
+            <div class="panel-header">
+                <div>
+                    <h2><span class="panel-title-icon green"><i class="bi bi-wechat"></i></span>Moect MCP 在线直连</h2>
+                    <div class="text-muted small mt-1">直接读取 Moect 快照数据库，多线程并发拉取，按消息 server_id 自动去重</div>
+                </div>
+                <div class="toolbar-row">
+                    <button class="btn btn-sm btn-outline-secondary" data-action="moect-refresh-status"><i class="bi bi-arrow-clockwise me-1"></i>刷新状态</button>
+                    <button class="btn btn-sm btn-outline-secondary" data-action="moect-refresh-snapshot"><i class="bi bi-arrow-repeat me-1"></i>请求刷新快照</button>
+                </div>
+            </div>
+
+            <div id="moect-status" class="mb-3"><div class="text-muted small py-2"><span class="spinner-border spinner-border-sm me-2"></span>正在检测 Moect MCP 连接…</div></div>
+
+            <div class="toolbar-row mb-3">
+                <button class="btn btn-success" data-action="moect-sync-all"><i class="bi bi-cloud-download me-1"></i>同步全部会话（增量）</button>
+                <button class="btn btn-outline-warning" data-action="moect-sync-full" title="忽略本地进度，重新读取全部历史消息以补全缺失记录（已存在的消息自动跳过，不会重复）"><i class="bi bi-arrow-clockwise me-1"></i>补全历史（全量）</button>
+                <button class="btn btn-outline-success" data-action="moect-sync-selected"><i class="bi bi-check2-square me-1"></i>同步勾选会话</button>
+                <button class="btn btn-outline-primary" data-action="moect-reload-conversations"><i class="bi bi-list-ul me-1"></i>加载 / 刷新会话列表</button>
+                <span class="text-muted small ms-auto" id="moect-selected-count"></span>
+            </div>
+
+            <div class="progress-area mb-3" id="moect-progress" hidden>
+                <div class="progress"><div class="progress-bar progress-bar-striped progress-bar-animated" style="width:0%"></div></div>
+                <small>准备同步...</small>
+            </div>
+
+            <div id="moect-conversations" hidden>
+                <div class="toolbar-row mb-3">
+                    <div class="search-input-wrap" style="min-width:240px">
+                        <i class="bi bi-search"></i>
+                        <input class="form-control form-control-sm" id="moect-search" placeholder="按会话名称或 ID 搜索…">
+                    </div>
+                    <span class="text-muted small">勾选左侧复选框后点击“同步勾选会话”</span>
+                </div>
+                <div class="table-responsive" style="max-height:480px;overflow:auto">
+                    <table class="table table-sm align-middle table-hover mb-0">
+                        <thead><tr>
+                            <th style="width:36px"><input type="checkbox" class="form-check-input" id="moect-select-all" aria-label="全选"></th>
+                            <th>会话名称</th><th>类型</th><th>快照最后消息</th><th>本地已入库</th><th>本地最后时间</th>
+                        </tr></thead>
+                        <tbody id="moect-conversation-table"></tbody>
+                    </table>
+                </div>
+            </div>
+
+            <hr class="my-4" style="border-color:var(--border)">
+            <div class="panel-header">
+                <h3 class="h6 mb-0"><i class="bi bi-folder2-open me-2 text-muted"></i>Moect 导出批次（备用方式，含完整引用与媒体文件）</h3>
+                <button class="btn btn-sm btn-outline-secondary" data-action="moect-refresh-status">重新扫描目录</button>
+            </div>
+            <div id="moect-exports" class="mt-2"><small class="text-muted">扫描中…</small></div>
+        </section>
+    </div>
+
+    <!-- ==================== QQ QCE ==================== -->
+    <div class="tab-pane fade" id="pane-qq" role="tabpanel" aria-labelledby="tab-qq-btn">
+        <section class="connector-hero mb-4">
+            <div class="d-flex align-items-center gap-3">
+                <div class="brand-icon" style="background:linear-gradient(135deg,#0ea5e9,#2563eb);width:48px;height:48px;font-size:25px;border-radius:14px"><i class="bi bi-tencent-qq"></i></div>
+                <div>
+                    <h2 class="h5 fw-bold mb-1">QCE v6.4.4 本地直连 QQ</h2>
+                    <div class="text-muted small">基于 NapCat Framework 模式，仅查询本机 QQ 已缓存消息（不拉云端漫游）；不下载图片/语音/视频，仅保留头像链接</div>
+                </div>
+            </div>
+            <div class="toolbar-row">
+                <a class="btn btn-outline-primary" id="qce-open-web" href="http://127.0.0.1:40653/qce" target="_blank" rel="noopener"><i class="bi bi-box-arrow-up-right me-1"></i>打开 QCE 控制台</a>
+                <button class="btn btn-primary" data-action="qce-launch" data-kill-qq="auto"><i class="bi bi-power me-1"></i>启动 QCE（接管 QQ）</button>
+                <button class="btn btn-outline-secondary" data-action="qce-refresh-status"><i class="bi bi-arrow-clockwise me-1"></i>刷新状态</button>
+            </div>
+        </section>
+
+        <section class="panel-card">
+            <div class="step-guide">
+                <div class="step-card"><span class="step-num">1</span><div><strong>启动并登录</strong>点击上方“启动 QCE”，会自动退出并重启 QQ 加载插件。若弹出扫码/确认登录请完成一次。</div></div>
+                <div class="step-card"><span class="step-num">2</span><div><strong>确认在线状态</strong>下方状态变为“服务运行中 · NapCat 在线”后即可直接拉取消息。</div></div>
+                <div class="step-card"><span class="step-num">3</span><div><strong>本地去重入库</strong>默认拉取本机全部缓存消息并按 msgId 去重；勾选增量则只拉近 3 天新消息。</div></div>
+            </div>
+
+            <div id="qce-status" class="mb-3"><div class="text-muted small py-2"><span class="spinner-border spinner-border-sm me-2"></span>正在检测 QCE 服务与 QQ 进程…</div></div>
+
+            <div class="toolbar-row mb-3">
+                <button class="btn btn-primary" data-action="qce-sync-all"><i class="bi bi-cloud-download me-1"></i>同步全部</button>
+                <button class="btn btn-outline-primary" data-action="qce-sync-friends"><i class="bi bi-person me-1"></i>仅好友</button>
+                <button class="btn btn-outline-primary" data-action="qce-sync-groups"><i class="bi bi-people me-1"></i>仅群聊</button>
+                <button class="btn btn-outline-primary" data-action="qce-load-sessions"><i class="bi bi-list-check me-1"></i>加载好友与群聊</button>
+                <button class="btn btn-outline-success" data-action="qce-sync-selected"><i class="bi bi-check2-square me-1"></i>同步勾选</button>
+                <div class="form-check form-switch mb-0 ms-auto">
+                    <input class="form-check-input" type="checkbox" id="qce-incremental">
+                    <label class="form-check-label" for="qce-incremental">增量模式（仅拉近 3 天新消息；默认关闭则拉本机全部缓存）</label>
+                </div>
+            </div>
+
+            <div class="progress-area mb-3" id="qce-progress" hidden>
+                <div class="progress"><div class="progress-bar progress-bar-striped progress-bar-animated" style="width:0%"></div></div>
+                <small>准备同步...</small>
+            </div>
+
+            <div id="qce-sessions-wrap" hidden>
+                <div class="toolbar-row mb-3">
+                    <div class="search-input-wrap" style="min-width:240px">
+                        <i class="bi bi-search"></i>
+                        <input class="form-control form-control-sm" id="qce-session-search" placeholder="搜索好友备注、昵称、QQ 号或群名…">
+                    </div>
+                    <select class="form-select form-select-sm" id="qce-kind-filter" style="width:130px">
+                        <option value="all">全部类型</option>
+                        <option value="friend">仅好友</option>
+                        <option value="group">仅群聊</option>
+                    </select>
+                    <span class="text-muted small ms-auto" id="qce-selected-count"></span>
+                </div>
+                <div class="table-responsive" style="max-height:500px;overflow:auto">
+                    <table class="table table-sm align-middle table-hover mb-0">
+                        <thead><tr>
+                            <th style="width:36px"><input type="checkbox" class="form-check-input" id="qce-select-all" aria-label="全选"></th>
+                            <th>名称 / 标识</th><th>类型</th><th>本地已有消息</th><th>本地最后消息时间</th>
+                        </tr></thead>
+                        <tbody id="qce-session-table"></tbody>
+                    </table>
+                </div>
+            </div>
+        </section>
+    </div>
+</div>
+
+<section class="panel-card mt-4">
+    <div class="panel-header">
+        <div>
+            <h2><span class="panel-title-icon"><i class="bi bi-folder-symlink"></i></span>本地导出文件夹导入（备用方式）</h2>
+            <div class="text-muted small mt-1">支持 QCE 导出的 JSON（含分块 manifest/chunks）与旧版 QQ 导出、Moect 导出批次，消息条数与内容长度均不截断</div>
+        </div>
+        <button class="btn btn-sm btn-outline-secondary" data-action="reload-import-history">刷新导入记录</button>
+    </div>
+    <div class="grid two-columns mb-4">
+        <div class="p-3 rounded-4" style="background:var(--surface-2);border:1px solid var(--border)">
+            <label class="form-label" for="import-wechat-path"><i class="bi bi-wechat text-success me-1"></i>微信 / Moect 导出目录</label>
+            <div class="input-group">
+                <input class="form-control" id="import-wechat-path" value="{{ app_config.paths.wechat_data }}" placeholder="选择包含会话子目录的导出文件夹">
+                <button class="btn btn-success" data-action="import" data-platform="wechat">开始导入</button>
+            </div>
+            <div class="progress-area mt-3" id="wechat-import-progress" hidden>
+                <div class="progress"><div class="progress-bar progress-bar-striped progress-bar-animated" style="width:0%"></div></div><small>准备导入...</small>
+            </div>
+        </div>
+        <div class="p-3 rounded-4" style="background:var(--surface-2);border:1px solid var(--border)">
+            <label class="form-label" for="import-qq-path"><i class="bi bi-tencent-qq text-primary me-1"></i>QQ 导出目录（QCE / 旧版）</label>
+            <div class="input-group">
+                <input class="form-control" id="import-qq-path" value="{{ app_config.paths.qq_data }}" placeholder="选择 QCE 导出 JSON 所在文件夹">
+                <button class="btn btn-primary" data-action="import" data-platform="qq">开始导入</button>
+            </div>
+            <div class="progress-area mt-3" id="qq-import-progress" hidden>
+                <div class="progress"><div class="progress-bar progress-bar-striped progress-bar-animated" style="width:0%"></div></div><small>准备导入...</small>
+            </div>
+        </div>
+    </div>
+
+    <h3 class="h6 fw-bold mb-3"><i class="bi bi-clock-history me-2 text-muted"></i>最近同步与导入记录</h3>
+    <div class="table-responsive">
+        <table class="table table-hover align-middle">
+            <thead><tr><th>时间</th><th>平台</th><th>来源 / 文件</th><th>识别对象</th><th class="text-end">写入消息数</th><th>状态</th></tr></thead>
+            <tbody id="import-history-table"><tr><td colspan="6" class="text-center text-muted py-4">加载中…</td></tr></tbody>
+        </table>
+    </div>
+</section>
+{% endblock %}

@@ -1,0 +1,113 @@
+{% extends "base.html" %}
+{% set active_page = 'export' %}
+{% block title %}JSON 导出 - Chat Insight{% endblock %}
+{% block page_title %}JSON 导出{% endblock %}
+{% block page_subtitle %}按真实姓名聚合跨平台私聊记录，或勾选群聊打包导出标准 JSON{% endblock %}
+{% block actions %}
+<a class="btn btn-outline-secondary" href="/EXPORT_JSON_USAGE.md" target="_blank"><i class="bi bi-file-earmark-text me-1"></i>格式说明</a>
+<button class="btn btn-primary" type="button" data-action="export-json"><i class="bi bi-download me-1"></i>开始导出</button>
+{% endblock %}
+{% block content %}
+<section class="grid cols-1-2" style="grid-template-columns:minmax(320px,400px) minmax(0,1fr)">
+    <article class="panel-card">
+        <div class="panel-header"><h2><span class="panel-title-icon"><i class="bi bi-sliders2"></i></span>导出设置</h2></div>
+        <label class="form-label" for="export-mode">导出类型</label>
+        <select class="form-select mb-3" id="export-mode" data-action="reload-export-candidates">
+            <option value="private">私聊候选用户（按实名自动聚合）</option>
+            <option value="group">勾选群聊记录</option>
+        </select>
+        <label class="form-label" for="export-platform">平台范围</label>
+        <select class="form-select mb-3" id="export-platform" data-action="reload-export-candidates">
+            <option value="all">所有平台（合并聚合）</option>
+            <option value="wechat">仅微信</option>
+            <option value="qq">仅 QQ</option>
+        </select>
+        <label class="form-label" for="export-min-messages">私聊最低消息阈值</label>
+        <input class="form-control mb-1" id="export-min-messages" type="number" min="1" value="200" data-action="reload-export-candidates">
+        <div class="form-text mb-3">任一平台私聊消息数达到该值即纳入候选（群聊模式忽略此阈值）</div>
+
+        <label class="form-label" for="export-output-dir">输出目录</label>
+        <input class="form-control mb-1" id="export-output-dir" value="exports" placeholder="例如：exports">
+        <div class="form-text mb-3">相对路径保存在项目目录下，也可填写绝对路径</div>
+
+        <div class="p-3 rounded-3 mb-3" style="background:var(--surface-2);border:1px solid var(--border)">
+            <div class="form-check form-switch mb-0">
+                <input class="form-check-input" type="checkbox" id="export-remote-ai">
+                <label class="form-check-label" for="export-remote-ai">导出后压缩上传至远程 AI 分析服务器</label>
+            </div>
+            <div id="remote-ai-fields" class="mt-3" hidden>
+                <label class="form-label">远程上传接口</label>
+                <input class="form-control form-control-sm mb-2" id="export-remote-url" value="" placeholder="https://your-server.example/me/analyze/upload.php">
+                <label class="form-label">上传令牌</label>
+                <input class="form-control form-control-sm" id="export-remote-token" type="password" placeholder="服务器 config.php 中的 upload_token">
+                <div class="form-text mt-2">本地使用 bzip2 压缩后上传，AI 密钥只保存在服务器端</div>
+            </div>
+        </div>
+
+        <div class="d-flex gap-2 flex-wrap">
+            <button class="btn btn-primary flex-grow-1" data-action="export-json"><i class="bi bi-download me-1"></i>开始导出</button>
+            <button class="btn btn-outline-secondary" data-action="reload-export-candidates"><i class="bi bi-arrow-clockwise me-1"></i>刷新候选</button>
+        </div>
+    </article>
+
+    <article class="panel-card">
+        <div class="panel-header">
+            <h2><span class="panel-title-icon green"><i class="bi bi-file-earmark-check"></i></span>导出进度与结果</h2>
+            <span class="badge badge-soft-muted" id="export-summary">等待导出任务</span>
+        </div>
+        <div class="progress-area mb-3" id="export-progress" hidden>
+            <div class="progress"><div class="progress-bar" style="width:0%"></div></div>
+            <small>等待导出...</small>
+        </div>
+        <div class="result-box mb-3" id="export-result" hidden></div>
+        <div class="table-responsive" style="max-height:380px;overflow:auto">
+            <table class="table table-sm align-middle">
+                <thead><tr><th>文件名</th><th>对象</th><th class="text-end">消息数</th><th>平台</th></tr></thead>
+                <tbody id="export-files-table"><tr><td colspan="4" class="text-center text-muted py-5"><i class="bi bi-inbox d-block fs-3 mb-2 opacity-50"></i>导出完成后在这里查看生成的文件列表</td></tr></tbody>
+            </table>
+        </div>
+    </article>
+</section>
+
+<section class="panel-card mt-4" id="private-export-section">
+    <div class="panel-header">
+        <div>
+            <h2>私聊导出候选</h2>
+            <div class="text-muted small mt-1" id="export-candidates-summary">加载中...</div>
+        </div>
+        <div class="search-input-wrap" style="min-width:230px">
+            <i class="bi bi-search"></i>
+            <input class="form-control form-control-sm" id="export-cand-search" placeholder="筛选候选联系人…">
+        </div>
+    </div>
+    <div class="table-responsive">
+        <table class="table align-middle table-hover">
+            <thead><tr><th>联系人</th><th class="text-end">总消息数</th><th class="text-end">最大单平台</th><th>平台明细</th><th class="text-end">单导</th></tr></thead>
+            <tbody id="export-candidates-table"><tr><td colspan="5" class="text-center text-muted py-4">加载中...</td></tr></tbody>
+        </table>
+    </div>
+</section>
+
+<section class="panel-card mt-4" id="group-export-section" hidden>
+    <div class="panel-header">
+        <div>
+            <h2>群聊导出候选</h2>
+            <div class="text-muted small mt-1" id="export-groups-summary">加载中...</div>
+        </div>
+        <div class="toolbar-row">
+            <div class="search-input-wrap" style="min-width:200px">
+                <i class="bi bi-search"></i>
+                <input class="form-control form-control-sm" id="export-group-search" placeholder="搜索群名…">
+            </div>
+            <button class="btn btn-sm btn-outline-primary" type="button" data-action="select-all-export-groups">全选</button>
+            <button class="btn btn-sm btn-outline-secondary" type="button" data-action="clear-export-groups">清空</button>
+        </div>
+    </div>
+    <div class="table-responsive">
+        <table class="table align-middle table-hover">
+            <thead><tr><th style="width:44px">选择</th><th>群聊名称</th><th>平台</th><th class="text-end">消息数</th><th class="text-end">发言人数</th><th>时间范围</th></tr></thead>
+            <tbody id="export-groups-table"><tr><td colspan="6" class="text-center text-muted py-4">加载中...</td></tr></tbody>
+        </table>
+    </div>
+</section>
+{% endblock %}

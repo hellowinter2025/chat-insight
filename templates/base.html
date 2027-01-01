@@ -1,0 +1,130 @@
+<!DOCTYPE html>
+<html lang="zh-CN" data-bs-theme="light" data-theme="light">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>{% block title %}聊天记录分析系统{% endblock %}</title>
+    <meta name="theme-color" content="#0d8fe0">
+    <link rel="icon" type="image/svg+xml" href="{{ url_for('static', filename='images/app-icon.svg') }}?v=20261229">
+    <link rel="alternate icon" type="image/x-icon" href="{{ url_for('static', filename='images/favicon.ico') }}?v=20261229">
+    <link rel="apple-touch-icon" sizes="180x180" href="{{ url_for('static', filename='images/apple-touch-icon.png') }}">
+    <script>
+        (function () {
+            try {
+                var t = localStorage.getItem('chatAnalyzer.theme') || 'light';
+                document.documentElement.setAttribute('data-bs-theme', t);
+                document.documentElement.setAttribute('data-theme', t);
+            } catch (e) {}
+        })();
+    </script>
+    <link rel="stylesheet" href="{{ url_for('static', filename='vendor/bootstrap.min.css') }}">
+    <link rel="stylesheet" href="{{ url_for('static', filename='vendor/bootstrap-icons/bootstrap-icons.min.css') }}">
+    <link rel="stylesheet" href="{{ url_for('static', filename='css/custom.css') }}?v=20270101fix1">
+    {% block head %}{% endblock %}
+</head>
+<body data-page="{{ active_page|default('dashboard') }}">
+    <div class="app-shell">
+        <div class="sidebar-backdrop" id="sidebar-backdrop"></div>
+        <aside class="app-sidebar" id="app-sidebar" aria-label="主导航">
+            <div class="sidebar-brand">
+                <a class="brand-icon brand-logo-link" href="/" title="Chat Insight · 返回仪表板">
+                    <img src="{{ url_for('static', filename='images/app-icon.svg') }}?v=20261229" alt="Chat Insight 图标" class="brand-logo-img">
+                </a>
+                <div class="brand-text">
+                    <div class="brand-title">Chat Insight</div>
+                    <div class="brand-subtitle">聊天记录分析工作台</div>
+                </div>
+                <button class="sidebar-close btn-icon-dark d-lg-none" type="button" data-action="close-sidebar" aria-label="关闭导航"><i class="bi bi-x-lg"></i></button>
+            </div>
+
+            <div class="sidebar-scroll">
+                <div class="nav-section-label">总览</div>
+                <nav class="sidebar-nav">
+                    <a class="nav-item {% if active_page == 'dashboard' %}active{% endif %}" href="/" title="仪表板">
+                        <i class="bi bi-grid-1x2"></i><span>仪表板</span>
+                    </a>
+                    <a class="nav-item {% if active_page == 'report-center' %}active{% endif %}" href="/report-center" title="报告中心">
+                        <i class="bi bi-file-earmark-bar-graph"></i><span>报告中心</span>
+                    </a>
+                </nav>
+
+                <div class="nav-section-label">数据管理</div>
+                <nav class="sidebar-nav">
+                    <a class="nav-item {% if active_page == 'import' %}active{% endif %}" href="/import" title="数据同步与导入">
+                        <i class="bi bi-cloud-arrow-down"></i><span>数据同步与导入</span>
+                        <em class="nav-tag">直连</em>
+                    </a>
+                    <a class="nav-item {% if active_page == 'export' %}active{% endif %}" href="/export" title="JSON 导出">
+                        <i class="bi bi-box-arrow-up"></i><span>JSON 导出</span>
+                    </a>
+                    <a class="nav-item {% if active_page == 'database' %}active{% endif %}" href="/database" title="数据库管理">
+                        <i class="bi bi-database-gear"></i><span>数据库管理</span>
+                    </a>
+                </nav>
+
+                <div class="nav-section-label">洞察分析</div>
+                <nav class="sidebar-nav">
+                    <a class="nav-item {% if active_page == 'analytics' %}active{% endif %}" href="/analytics" title="统计分析">
+                        <i class="bi bi-activity"></i><span>统计分析</span>
+                    </a>
+                    <a class="nav-item {% if active_page == 'annual' %}active{% endif %}" href="/annual" title="年度报告">
+                        <i class="bi bi-calendar2-check"></i><span>年度报告</span>
+                    </a>
+                </nav>
+
+                <div class="nav-section-label">系统</div>
+                <nav class="sidebar-nav">
+                    <a class="nav-item {% if active_page == 'config' %}active{% endif %}" href="/config" title="配置管理">
+                        <i class="bi bi-sliders"></i><span>配置管理</span>
+                    </a>
+                    <a class="nav-item {% if active_page == 'logs' %}active{% endif %}" href="/logs" title="运行日志">
+                        <i class="bi bi-terminal"></i><span>运行日志</span>
+                    </a>
+                </nav>
+            </div>
+
+            <div class="sidebar-footer">
+                <div class="sidebar-sync-hint">
+                    <i class="bi bi-lightning-charge-fill"></i>
+                    <div>
+                        <strong>免导出自动同步</strong>
+                        <span>微信 Moect · QQ QCE</span>
+                    </div>
+                </div>
+                <button class="btn-sidebar-collapse d-none d-lg-flex" type="button" data-action="toggle-sidebar-collapse" title="收起/展开侧栏">
+                    <i class="bi bi-chevron-left"></i><span>收起侧栏</span>
+                </button>
+            </div>
+        </aside>
+
+        <div class="app-main">
+            <header class="topbar">
+                <button class="icon-btn d-lg-none" id="menu-toggle" type="button" data-action="toggle-sidebar" aria-label="打开导航"><i class="bi bi-list"></i></button>
+                <div class="topbar-heading">
+                    <h1>{% block page_title %}仪表板{% endblock %}</h1>
+                    <p>{% block page_subtitle %}查看聊天数据概览与系统状态{% endblock %}</p>
+                </div>
+                <div class="topbar-actions">
+                    <button class="icon-btn" type="button" data-action="refresh-current" title="刷新当前页面数据"><i class="bi bi-arrow-clockwise"></i></button>
+                    <button class="icon-btn" type="button" id="theme-toggle" data-action="toggle-theme" title="切换深色/浅色主题"><i class="bi bi-moon-stars"></i></button>
+                    {% block actions %}{% endblock %}
+                </div>
+            </header>
+            <main class="content-area">
+                {% block content %}{% endblock %}
+            </main>
+        </div>
+    </div>
+
+    <div class="toast-host" id="toast-host" aria-live="polite"></div>
+
+    <script src="{{ url_for('static', filename='vendor/bootstrap.bundle.min.js') }}"></script>
+    <script src="{{ url_for('static', filename='vendor/chart.umd.js') }}"></script>
+    <script>
+        window.APP_PAGE = "{{ active_page|default('dashboard') }}";
+        window.APP_CONFIG = {{ app_config|default({})|tojson }};
+    </script>
+    <script src="{{ url_for('static', filename='js/app.js') }}?v=20270101fix1"></script>
+    {% block scripts %}{% endblock %}
+</body>
+</html>

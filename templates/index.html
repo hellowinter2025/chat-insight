@@ -1,0 +1,88 @@
+{% extends "base.html" %}
+{% set active_page = 'dashboard' %}
+{% block title %}仪表板 - Chat Insight{% endblock %}
+{% block page_title %}数据总览{% endblock %}
+{% block page_subtitle %}一屏掌握 QQ 与微信的消息规模、活跃节奏与核心联系人{% endblock %}
+{% block actions %}
+<a class="btn btn-outline-primary" href="/report-center"><i class="bi bi-magic me-1"></i>生成报告</a>
+<a class="btn btn-primary" href="/import"><i class="bi bi-cloud-arrow-down me-1"></i>同步数据</a>
+{% endblock %}
+{% block content %}
+<section class="kpi-grid">
+    <article class="kpi-card">
+        <div class="kpi-top"><span class="kpi-label">总消息数</span><div class="kpi-icon indigo"><i class="bi bi-chat-dots-fill"></i></div></div>
+        <div class="kpi-value" id="total-messages">—</div>
+        <div class="kpi-foot"><span>QQ 与微信历史累计</span><i class="bi bi-database text-muted"></i></div>
+    </article>
+    <article class="kpi-card">
+        <div class="kpi-top"><span class="kpi-label">联系人与群聊</span><div class="kpi-icon emerald"><i class="bi bi-people-fill"></i></div></div>
+        <div class="kpi-value" id="contacts-count">—</div>
+        <div class="kpi-foot"><span>用户表记录数（含群会话）</span><i class="bi bi-person-lines-fill text-muted"></i></div>
+    </article>
+    <article class="kpi-card">
+        <div class="kpi-top"><span class="kpi-label">活跃天数</span><div class="kpi-icon sky"><i class="bi bi-calendar2-heart-fill"></i></div></div>
+        <div class="kpi-value" id="active-days">—</div>
+        <div class="kpi-foot"><span>有聊天记录的自然日</span><i class="bi bi-calendar-check text-muted"></i></div>
+    </article>
+    <article class="kpi-card">
+        <div class="kpi-top"><span class="kpi-label">文本消息</span><div class="kpi-icon amber"><i class="bi bi-fonts"></i></div></div>
+        <div class="kpi-value" id="text-messages">—</div>
+        <div class="kpi-foot"><span id="text-ratio">可参与词频分析</span><i class="bi bi-type text-muted"></i></div>
+    </article>
+</section>
+<p class="text-muted small mt-2 mb-0" style="line-height:1.6"><i class="bi bi-info-circle me-1"></i>统计口径：首页仪表板直接统计数据库内全部原始消息（包含 >80 人大群他人发言，不按年度报告 80 人群规则过滤，也不限定年份），因此数值大于年度报告的计入值属正常现象。</p>
+
+<section class="grid cols-2-1 mt-4">
+    <article class="panel-card">
+        <div class="panel-header">
+            <h2><span class="panel-title-icon"><i class="bi bi-bar-chart-fill"></i></span>24 小时消息节奏</h2>
+            <span class="text-muted small" id="dash-peak-hour">全部时间段合计</span>
+        </div>
+        <div class="chart-box"><canvas id="dash-hourly-chart"></canvas></div>
+        <div class="text-muted small mt-2">口径：全量原始消息按本地小时（0–23点）汇总条数，含大小群全部成员发言（非仅我发）。</div>
+    </article>
+    <article class="panel-card">
+        <div class="panel-header">
+            <h2><span class="panel-title-icon green"><i class="bi bi-pie-chart-fill"></i></span>平台占比</h2>
+            <span class="text-muted small" id="platform-summary"></span>
+        </div>
+        <div class="chart-box short mb-2"><canvas id="platform-chart"></canvas></div>
+        <div id="platform-breakdown" class="d-grid gap-2 mt-2"></div>
+        <div class="text-muted small mt-2">口径：按全部原始消息条数统计平台占比（含群聊全部发言）。</div>
+    </article>
+</section>
+
+<section class="grid cols-2-1 mt-4">
+    <article class="panel-card">
+        <div class="panel-header">
+            <div>
+                <h2><span class="panel-title-icon"><i class="bi bi-trophy-fill"></i></span>高频联系人排行榜</h2>
+                <div class="text-muted small mt-1">按会话（私聊与群未分开）累计全部原始消息条数排序 Top 20 · 含大群他人发言；日均=总条数÷有消息天数</div>
+            </div>
+            <a class="btn btn-sm btn-outline-secondary" href="/config">设置实名<i class="bi bi-arrow-right ms-1"></i></a>
+        </div>
+        <div class="table-responsive">
+            <table class="table table-hover align-middle">
+                <thead><tr><th style="width:56px">排名</th><th>联系人</th><th style="width:210px">消息量</th><th>活跃天数</th><th>日均消息</th></tr></thead>
+                <tbody id="ranking-table"><tr><td colspan="5" class="text-center text-muted py-5"><span class="spinner-border spinner-border-sm me-2"></span>正在加载排行...</td></tr></tbody>
+            </table>
+        </div>
+    </article>
+
+    <div class="d-grid gap-4">
+        <article class="panel-card">
+            <div class="panel-header"><div><h2><span class="panel-title-icon sky"><i class="bi bi-pie-chart"></i></span>消息类型分布</h2><div class="text-muted small mt-1">全量原始消息按类型标签统计条数（含群聊与大群消息）</div></div></div>
+            <div class="chart-box"><canvas id="message-type-chart"></canvas></div>
+        </article>
+        <article class="panel-card">
+            <div class="panel-header"><h2>快捷入口</h2></div>
+            <div class="quick-link-grid">
+                <a class="quick-link-card" href="/import"><i class="bi bi-lightning-charge"></i><div><strong>微信 / QQ 直连</strong><small>Moect 与 QCE 增量同步</small></div></a>
+                <a class="quick-link-card" href="/analytics"><i class="bi bi-wordpress"></i><div><strong>关键词与时段</strong><small>高频词云与作息规律</small></div></a>
+                <a class="quick-link-card" href="/annual"><i class="bi bi-calendar4-week"></i><div><strong>年度回顾</strong><small>按月查看年度趋势</small></div></a>
+                <a class="quick-link-card" href="/export"><i class="bi bi-filetype-json"></i><div><strong>导出 JSON</strong><small>私聊聚合或群聊打包</small></div></a>
+            </div>
+        </article>
+    </div>
+</section>
+{% endblock %}

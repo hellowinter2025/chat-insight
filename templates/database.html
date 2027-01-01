@@ -1,0 +1,76 @@
+{% extends "base.html" %}
+{% set active_page = 'database' %}
+{% block title %}数据库管理 - Chat Insight{% endblock %}
+{% block page_title %}数据库管理{% endblock %}
+{% block page_subtitle %}直接查看与修改本地 SQLite 数据库，修改实时生效并自动刷新统计缓存{% endblock %}
+{% block actions %}
+<button class="btn btn-primary" type="button" data-action="reload-database"><i class="bi bi-arrow-clockwise me-1"></i>刷新数据</button>
+{% endblock %}
+{% block content %}
+<section class="grid" style="grid-template-columns:minmax(250px,290px) minmax(0,1fr)">
+    <aside class="panel-card">
+        <div class="panel-header"><h2>数据表</h2></div>
+        <div class="history-list" id="database-table-list">
+            <div class="empty-state compact">加载数据表...</div>
+        </div>
+        <div class="alert alert-warning small mt-3 mb-0">
+            <i class="bi bi-shield-exclamation me-1"></i><strong>安全提示：</strong>修改或删除会直接写入 SQLite 文件。重要操作建议先导出 JSON 备份。
+        </div>
+    </aside>
+
+    <main class="panel-card wide-table">
+        <div class="panel-header align-items-start">
+            <div>
+                <h2 id="database-current-title">请选择数据表</h2>
+                <div class="text-muted small mt-1" id="database-current-desc">左侧选择表后可查看、搜索、编辑和删除记录。</div>
+            </div>
+            <div class="d-flex flex-wrap gap-2 justify-content-end align-items-center">
+                <input class="form-control form-control-sm" id="database-search" placeholder="输入关键词回车搜索…" style="width: 210px;">
+                <select class="form-select form-select-sm" id="database-limit" style="width: 115px;">
+                    <option value="25">25 条/页</option>
+                    <option value="50" selected>50 条/页</option>
+                    <option value="100">100 条/页</option>
+                    <option value="200">200 条/页</option>
+                </select>
+                <button class="btn btn-sm btn-outline-primary" data-action="database-search">搜索</button>
+            </div>
+        </div>
+        <div class="alert alert-info py-2 px-3 small" id="database-preview-note" hidden><i class="bi bi-info-circle me-1"></i>大字段（raw_data / 头像 / 超长文本）在列表中仅显示前 200–500 字符预览，点击“编辑”可加载并修改完整内容。</div>
+        <div class="database-field-help" id="database-field-help"></div>
+        <div class="table-responsive database-table-wrap mt-3">
+            <table class="table align-middle table-hover database-table">
+                <thead id="database-table-head"><tr><th>提示</th></tr></thead>
+                <tbody id="database-table-body"><tr><td class="text-center text-muted py-4">请选择左侧数据表</td></tr></tbody>
+            </table>
+        </div>
+        <div class="d-flex justify-content-between align-items-center flex-wrap gap-2 mt-3">
+            <div class="text-muted small" id="database-pagination-info">第 0 / 0 页，共 0 条</div>
+            <div class="btn-group">
+                <button class="btn btn-sm btn-outline-secondary" data-action="database-prev-page"><i class="bi bi-chevron-left me-1"></i>上一页</button>
+                <button class="btn btn-sm btn-outline-secondary" data-action="database-next-page">下一页<i class="bi bi-chevron-right ms-1"></i></button>
+            </div>
+        </div>
+    </main>
+</section>
+
+<div class="modal fade" id="database-edit-modal" tabindex="-1" aria-hidden="true">
+    <div class="modal-dialog modal-lg modal-dialog-scrollable">
+        <div class="modal-content">
+            <div class="modal-header">
+                <div>
+                    <h5 class="modal-title">编辑记录</h5>
+                    <div class="text-muted small" id="database-edit-subtitle">修改后将直接保存到数据库</div>
+                </div>
+                <button type="button" class="btn-close" data-bs-dismiss="modal" aria-label="关闭"></button>
+            </div>
+            <div class="modal-body">
+                <form id="database-edit-form" class="database-edit-form" onsubmit="return false"></form>
+            </div>
+            <div class="modal-footer">
+                <button type="button" class="btn btn-outline-secondary" data-bs-dismiss="modal">取消</button>
+                <button type="button" class="btn btn-primary" data-action="database-save-row"><i class="bi bi-check2 me-1"></i>保存修改</button>
+            </div>
+        </div>
+    </div>
+</div>
+{% endblock %}

@@ -1,0 +1,94 @@
+{% extends "base.html" %}
+{% set active_page = 'report-center' %}
+{% block title %}报告中心 - Chat Insight{% endblock %}
+{% block page_title %}报告中心{% endblock %}
+{% block page_subtitle %}生成个人综合报告、双人关系报告或群聊年度报告（支持多群合并统计与长图导出），在新标签页查看完整可视化结果{% endblock %}
+{% block content %}
+<section class="grid report-center-layout">
+    <div class="d-grid gap-4" style="align-self:start">
+        <article class="panel-card report-controls">
+            <div class="panel-header"><h2><span class="panel-title-icon"><i class="bi bi-magic"></i></span>生成新报告</h2></div>
+            <label class="form-label" for="reportType">报告类型</label>
+            <select class="form-select mb-3" id="reportType">
+                <option value="personal">个人聊天综合报告</option>
+                <option value="duo">双人关系对比报告</option>
+                <option value="group">群聊年度报告</option>
+            </select>
+            <div id="duoUserSelection" class="mb-3" hidden>
+                <label class="form-label" for="duoContactSelect">选择聊天对象（你与 TA 的私聊）</label>
+                <select class="form-select" id="duoContactSelect">
+                    <option value="">选择联系人...</option>
+                </select>
+                <div class="form-text">报告将对比「我」与所选联系人的私聊记录</div>
+            </div>
+            <div id="groupUserSelection" class="mb-3" hidden>
+                <div class="d-flex align-items-center justify-content-between">
+                    <label class="form-label mb-1" for="groupSelect">选择群聊（可多选：合并统计当作一个群）</label>
+                    <button type="button" class="btn btn-link btn-sm p-0 mb-1" id="reloadGroupBtn" title="重新加载群列表"><i class="bi bi-arrow-clockwise"></i> 刷新</button>
+                </div>
+                <input type="search" class="form-control form-control-sm mb-2" id="groupSearchInput" placeholder="搜索群名 / 群号...">
+                <select class="form-select" id="groupSelect" multiple size="8" aria-describedby="groupSelectHint">
+                    <option value="">正在加载群列表...</option>
+                </select>
+                <div class="group-pick-bar">
+                    <small class="text-muted" id="groupSelectCount">已选 0 个群</small>
+                    <button type="button" class="btn btn-link btn-sm p-0" id="clearGroupBtn">清空已选</button>
+                </div>
+                <div id="groupSelectedChips" class="group-pick-chips"></div>
+                <div class="form-text" id="groupSelectHint">点击群名即可选择多个群：选 1 个生成本群年报；选 2 个及以上会合并当作一个虚拟群统计（同一微信/QQ 好友跨群按同一人合并，仅支持同平台群聊）。成员优先显示「群昵称」，支持导出卡片套图与长图。</div>
+            </div>
+            <div class="row g-2 mb-3">
+                <div class="col-6"><label class="form-label" for="startDate">开始日期</label><input type="date" class="form-control" id="startDate"></div>
+                <div class="col-6"><label class="form-label" for="endDate">结束日期</label><input type="date" class="form-control" id="endDate"></div>
+            </div>
+            <label class="form-label" for="rankingLimit">排行榜展示人数</label>
+            <input type="number" class="form-control mb-3" id="rankingLimit" value="20" min="5" max="100">
+            <div class="form-check form-switch mb-4" id="aiSwitchWrap">
+                <input class="form-check-input" type="checkbox" id="enableAI">
+                <label class="form-check-label" for="enableAI">启用 AI 深度分析</label>
+            </div>
+            <button class="btn btn-primary w-100 py-2" id="generateReportBtn"><i class="bi bi-magic me-1"></i>立即生成报告</button>
+            <div id="progressCard" class="progress-area mt-3" hidden>
+                <div class="progress"><div class="progress-bar progress-bar-striped progress-bar-animated" id="reportProgressBar" style="width:0%"></div></div>
+                <small id="progressText">准备生成...</small>
+            </div>
+        </article>
+
+        <article class="panel-card">
+            <div class="d-flex align-items-start gap-3">
+                <div class="panel-title-icon amber mb-0" style="background:rgba(245,158,11,.14);color:#d97706"><i class="bi bi-stars"></i></div>
+                <div>
+                    <h3 class="h6 fw-bold mb-1">想启用 AI 点评？</h3>
+                    <p class="text-muted small mb-2">填入 NVIDIA 或其他兼容接口的 API Key 后，即可生成性格画像、沟通风格与词汇洞察。</p>
+                    <a href="/config#ai-card" class="btn btn-sm btn-outline-primary">前往配置 AI <i class="bi bi-arrow-right ms-1"></i></a>
+                </div>
+            </div>
+        </article>
+    </div>
+
+    <article class="panel-card report-history-panel">
+        <div class="panel-header">
+            <div>
+                <h2><span class="panel-title-icon green"><i class="bi bi-collection"></i></span>历史报告</h2>
+                <div class="text-muted small mt-1">点击“查看”将在新标签页打开完整报告</div>
+            </div>
+            <div class="d-flex gap-2 align-items-center">
+                <select class="form-select form-select-sm" id="historyTypeFilter" style="width: 120px;">
+                    <option value="">全部类型</option>
+                    <option value="personal">个人报告</option>
+                    <option value="duo">双人报告</option>
+                    <option value="group">群聊报告</option>
+                </select>
+                <button class="btn btn-sm btn-outline-secondary" id="refreshHistoryBtn" title="刷新列表"><i class="bi bi-arrow-clockwise"></i></button>
+            </div>
+        </div>
+        <div id="historyList" class="history-list"><div class="empty-state compact"><p>正在加载历史报告...</p></div></div>
+    </article>
+</section>
+{% endblock %}
+{% block scripts %}
+<script src="{{ url_for('static', filename='js/report_center.js') }}?v=20270101mg2"></script>
+<script src="{{ url_for('static', filename='js/report_export_ext.js') }}?v=20270101mg2"></script>
+<script src="{{ url_for('static', filename='js/report_group_export.js') }}?v=20270101mg2"></script>
+<script src="{{ url_for('static', filename='js/report_export.js') }}?v=20270101mg2"></script>
+{% endblock %}

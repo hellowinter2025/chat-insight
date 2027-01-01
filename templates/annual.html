@@ -1,0 +1,18 @@
+{% extends "base.html" %}
+{% set active_page = 'annual' %}
+{% block title %}年度报告 - Chat Insight{% endblock %}
+{% block page_title %}年度报告{% endblock %}
+{% block page_subtitle %}按年份回顾消息总量、活跃联系人、活跃天数与月度曲线{% endblock %}
+{% block actions %}
+<div class="d-flex align-items-center gap-2">
+    <label class="text-muted small mb-0" for="year-selector">年份</label>
+    <select class="form-select" id="year-selector">
+        {% for y in years %}<option value="{{ y }}" {% if y == current_year %}selected{% endif %}>{{ y }} 年</option>{% endfor %}
+    </select>
+</div>
+{% endblock %}
+{% block content %}
+<section id="annual-report-content" class="annual-content">
+    <div class="panel-card empty-state"><div><span class="spinner-border text-primary mb-3"></span><p class="mb-0">正在加载年度报告…</p></div></div>
+</section>
+{% endblock %}

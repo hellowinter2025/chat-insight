@@ -1,0 +1,83 @@
+<!DOCTYPE html>
+<html lang="zh-CN" data-bs-theme="light" data-theme="light">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>查看报告 - Chat Insight</title>
+    <meta name="theme-color" content="#0d8fe0">
+    <link rel="icon" type="image/svg+xml" href="{{ url_for('static', filename='images/app-icon.svg') }}?v=20270101mg2">
+    <link rel="alternate icon" type="image/x-icon" href="{{ url_for('static', filename='images/favicon.ico') }}?v=20270101mg2">
+    <link rel="apple-touch-icon" sizes="180x180" href="{{ url_for('static', filename='images/apple-touch-icon.png') }}">
+    <script>
+        (function () {
+            try {
+                var t = localStorage.getItem('chatAnalyzer.theme') || 'light';
+                document.documentElement.setAttribute('data-bs-theme', t);
+                document.documentElement.setAttribute('data-theme', t);
+            } catch (e) {}
+        })();
+    </script>
+    <link rel="stylesheet" href="{{ url_for('static', filename='vendor/bootstrap.min.css') }}">
+    <link rel="stylesheet" href="{{ url_for('static', filename='vendor/bootstrap-icons/bootstrap-icons.min.css') }}">
+    <link rel="stylesheet" href="{{ url_for('static', filename='css/custom.css') }}?v=20270101mg2">
+</head>
+<body class="report-standalone-page" data-page="report-view">
+    <header class="report-standalone-header">
+        <div class="report-brand-head">
+            <a href="/" title="返回 Chat Insight 首页" class="report-brand-logo-link">
+                <img src="{{ url_for('static', filename='images/app-icon.svg') }}?v=20270101mg2" alt="Chat Insight 图标" class="report-brand-logo">
+            </a>
+            <div>
+                <div class="report-kicker" style="color:#4f46e5;font-weight:700;letter-spacing:.14em">CHAT INSIGHT REPORT</div>
+                <h1>聊天记录分析报告</h1>
+                <p>独立报告视图 · 支持打印与深色模式阅读</p>
+            </div>
+        </div>
+        <div class="report-standalone-actions">
+            <div class="report-standalone-topnav">
+                <a class="btn btn-outline-secondary" href="/report-center"><i class="bi bi-arrow-left me-1"></i>返回报告中心</a>
+                <button class="btn btn-outline-secondary" type="button" id="rv-theme-btn" title="切换深色/浅色主题"><i class="bi bi-moon-stars"></i></button>
+            </div>
+            <div class="d-flex gap-2">
+                <button class="btn btn-success" type="button" id="exportImagesBtn"><i class="bi bi-image-fill me-1"></i>导出图片 · 朋友圈九图</button>
+                <button class="btn btn-primary" type="button" onclick="window.print()"><i class="bi bi-printer me-1"></i>打印 / 导出 PDF</button>
+            </div>
+        </div>
+    </header>
+
+    <main class="report-standalone-main">
+        <section class="report-view-page">
+            <div id="reportViewContent" class="report-content empty-state">
+                <div>
+                    <div class="spinner-border text-primary mb-3" role="status"></div>
+                    <p>正在加载报告...</p>
+                </div>
+            </div>
+        </section>
+    </main>
+
+    <div class="toast-host" id="toast-host" aria-live="polite"></div>
+    <script>
+        window.REPORT_ID = {{ report_id|tojson }};
+        window.APP_PAGE = 'report-view';
+        window.APP_CONFIG = {{ app_config|default({})|tojson }};
+    </script>
+    <script src="{{ url_for('static', filename='vendor/bootstrap.bundle.min.js') }}"></script>
+    <script src="{{ url_for('static', filename='vendor/chart.umd.js') }}"></script>
+    <script src="{{ url_for('static', filename='js/app.js') }}"></script>
+    <script src="{{ url_for('static', filename='js/report_center.js') }}?v=20270101mg2"></script>
+    <script src="{{ url_for('static', filename='js/report_export_ext.js') }}?v=20270101mg2"></script>
+    <script src="{{ url_for('static', filename='js/report_group_export.js') }}?v=20270101mg2"></script>
+    <script src="{{ url_for('static', filename='js/report_export.js') }}?v=20270101mg2"></script>
+    <script>
+        document.getElementById('rv-theme-btn').addEventListener('click', function () {
+            var next = document.documentElement.getAttribute('data-bs-theme') === 'dark' ? 'light' : 'dark';
+            document.documentElement.setAttribute('data-bs-theme', next);
+            document.documentElement.setAttribute('data-theme', next);
+            try { localStorage.setItem('chatAnalyzer.theme', next); } catch (e) {}
+            document.querySelector('#rv-theme-btn i').className = next === 'dark' ? 'bi bi-sun' : 'bi bi-moon-stars';
+        });
+        document.querySelector('#rv-theme-btn i').className = document.documentElement.getAttribute('data-bs-theme') === 'dark' ? 'bi bi-sun' : 'bi bi-moon-stars';
+    </script>
+</body>
+</html>

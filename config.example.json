@@ -1,0 +1,30 @@
+{
+  "database": {
+    "path": "chat_analyzer.db",
+    "max_connections": 20
+  },
+  "memory": {
+    "max_heap_size": "8GB",
+    "batch_size": 5000,
+    "cache_size": 10000
+  },
+  "parsing": {
+    "max_workers": 16,
+    "chunk_size": 1000,
+    "encoding_retry_count": 3
+  },
+  "api": {
+    "host": "0.0.0.0",
+    "port": 5000,
+    "debug": false
+  },
+  "paths": {
+    "wechat_data": "",
+    "qq_data": "",
+    "moect_mcp": "",
+    "moect_export": "",
+    "qce_dir": "",
+    "qce_port": 40653,
+    "qce_token": ""
+  }
+}

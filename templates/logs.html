@@ -1,0 +1,99 @@
+{% extends "base.html" %}
+{% set active_page = 'logs' %}
+{% block title %}运行日志 - Chat Insight{% endblock %}
+{% block page_title %}运行日志{% endblock %}
+{% block page_subtitle %}查看数据导入、报告生成与直连同步的系统运行记录{% endblock %}
+{% block actions %}
+<div class="form-check form-switch mb-0 me-2">
+    <input class="form-check-input" type="checkbox" id="log-auto-refresh" checked>
+    <label class="form-check-label small" for="log-auto-refresh">30 秒自动刷新</label>
+</div>
+<button class="btn btn-outline-secondary" type="button" id="btn-refresh-logs"><i class="bi bi-arrow-clockwise me-1"></i>刷新</button>
+{% endblock %}
+{% block content %}
+<section class="grid" style="grid-template-columns:minmax(280px,360px) minmax(0,1fr)">
+    <article class="panel-card">
+        <div class="panel-header"><h2>日志文件</h2><span class="text-muted small" id="log-count-label"></span></div>
+        <div class="history-list" id="log-file-list">
+            <div class="empty-state compact"><span class="text-muted small">加载日志列表…</span></div>
+        </div>
+    </article>
+    <article class="panel-card">
+        <div class="panel-header">
+            <h2>日志内容 <span id="current-log-file" class="badge badge-soft-primary ms-2">未选择文件</span></h2>
+            <button class="btn btn-sm btn-outline-secondary" id="btn-download-log" disabled><i class="bi bi-download me-1"></i>下载当前日志</button>
+        </div>
+        <pre id="log-content" class="log-viewer m-0 p-3" style="height:calc(100vh - 250px);min-height:420px;overflow:auto">请在左侧选择一个日志文件查看内容…</pre>
+    </article>
+</section>
+{% endblock %}
+{% block scripts %}
+<script>
+(function () {
+    let currentFile = null;
+    let timer = null;
+    const listEl = document.getElementById('log-file-list');
+    const contentEl = document.getElementById('log-content');
+    const badgeEl = document.getElementById('current-log-file');
+    const dlBtn = document.getElementById('btn-download-log');
+
+    function fmtSize(bytes) {
+        if (!bytes) return '0 B';
+        const k = 1024, sizes = ['B', 'KB', 'MB', 'GB'];
+        const i = Math.min(sizes.length - 1, Math.floor(Math.log(bytes) / Math.log(k)));
+        return (bytes / Math.pow(k, i)).toFixed(1) + ' ' + sizes[i];
+    }
+    function esc(s) {
+        return String(s ?? '').replace(/[&<>"']/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
+    }
+
+    async function loadFiles() {
+        try {
+            const res = await fetch('/api/logs/list');
+            const files = await res.json();
+            document.getElementById('log-count-label').textContent = `${files.length} 个文件`;
+            if (!files.length) {
+                listEl.innerHTML = '<div class="empty-state compact"><span class="text-muted small">暂无日志文件</span></div>';
+                return;
+            }
+            listEl.innerHTML = files.map(f => `
+                <button type="button" class="history-report-item database-table-item text-start ${currentFile === f.name ? 'active' : ''}" data-log-name="${esc(f.name)}">
+                    <div class="text-truncate pe-2"><i class="bi bi-file-earmark-text me-2 text-primary"></i><strong class="text-truncate d-inline-block align-middle" style="max-width:210px">${esc(f.name)}</strong><small>${new Date(f.modified_time).toLocaleString('zh-CN')} · ${fmtSize(f.size)}</small></div>
+                    <i class="bi bi-chevron-right text-muted"></i>
+                </button>
+            `).join('');
+            if (!currentFile && files[0]) viewFile(files[0].name);
+        } catch (e) {
+            listEl.innerHTML = `<div class="text-danger small p-2">加载失败：${esc(e.message)}</div>`;
+        }
+    }
+
+    async function viewFile(name) {
+        currentFile = name;
+        badgeEl.textContent = name;
+        dlBtn.disabled = false;
+        listEl.querySelectorAll('[data-log-name]').forEach(el => el.classList.toggle('active', el.dataset.logName === name));
+        const res = await fetch('/api/logs/content/' + encodeURIComponent(name));
+        const text = await res.text();
+        contentEl.textContent = text || '（空文件）';
+        contentEl.scrollTop = contentEl.scrollHeight;
+    }
+
+    listEl.addEventListener('click', e => {
+        const btn = e.target.closest('[data-log-name]');
+        if (btn) viewFile(btn.dataset.logName).catch(() => {});
+    });
+    document.getElementById('btn-refresh-logs').addEventListener('click', () => {
+        loadFiles();
+        if (currentFile) viewFile(currentFile);
+    });
+    dlBtn.addEventListener('click', () => { if (currentFile) window.location.href = '/api/logs/download/' + encodeURIComponent(currentFile); });
+    document.getElementById('log-auto-refresh').addEventListener('change', e => {
+        if (timer) { clearInterval(timer); timer = null; }
+        if (e.target.checked) timer = setInterval(() => { loadFiles(); if (currentFile) viewFile(currentFile); }, 30000);
+    });
+    timer = setInterval(() => { loadFiles(); if (currentFile) viewFile(currentFile); }, 30000);
+    loadFiles();
+})();
+</script>
+{% endblock %}

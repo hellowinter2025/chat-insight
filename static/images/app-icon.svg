@@ -1,0 +1,127 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1024 1024" width="1024" height="1024" role="img" aria-label="Chat Insight 图标">
+  <defs>
+    <!-- 外框蓝绿渐变（左上蓝 -> 右下翠绿，沿对角线） -->
+    <linearGradient id="frameGrad" gradientUnits="userSpaceOnUse" x1="341" y1="341" x2="1705" y2="1705">
+      <stop offset="0" stop-color="#0269fa"/>
+      <stop offset="0.14" stop-color="#056cf2"/>
+      <stop offset="0.26" stop-color="#1082e1"/>
+      <stop offset="0.38" stop-color="#1792cc"/>
+      <stop offset="0.52" stop-color="#22a0b8"/>
+      <stop offset="0.66" stop-color="#27a89d"/>
+      <stop offset="0.75" stop-color="#2cac92"/>
+      <stop offset="0.86" stop-color="#33be7a"/>
+      <stop offset="1" stop-color="#37c675"/>
+    </linearGradient>
+
+    <!-- 内底微冷白渐变 -->
+    <linearGradient id="innerBgGrad" gradientUnits="userSpaceOnUse" x1="1024" y1="397" x2="1024" y2="1649">
+      <stop offset="0" stop-color="#ffffff"/>
+      <stop offset="0.45" stop-color="#fafdfe"/>
+      <stop offset="1" stop-color="#edf3f7"/>
+    </linearGradient>
+
+    <!-- 左气泡：青蓝 -> 亮蓝 -->
+    <linearGradient id="leftBubbleGrad" gradientUnits="userSpaceOnUse" x1="1015.4" y1="777.6" x2="699.9" y2="1275.9">
+      <stop offset="0" stop-color="#04bad0"/>
+      <stop offset="0.5" stop-color="#069ae0"/>
+      <stop offset="1" stop-color="#087bf1"/>
+    </linearGradient>
+
+    <!-- 右气泡：翠绿 -> 青绿 -->
+    <linearGradient id="rightBubbleGrad" gradientUnits="userSpaceOnUse" x1="1382.7" y1="789.1" x2="1009.5" y2="1224.9">
+      <stop offset="0" stop-color="#00d56e"/>
+      <stop offset="0.5" stop-color="#15c379"/>
+      <stop offset="1" stop-color="#2bb184"/>
+    </linearGradient>
+
+    <!-- 两气泡重叠透镜：右上薄荷绿 -> 左下青蓝 -->
+    <linearGradient id="lensGrad" gradientUnits="userSpaceOnUse" x1="1174.6" y1="929.6" x2="876.8" y2="1107.1">
+      <stop offset="0" stop-color="#2bdd9d"/>
+      <stop offset="0.25" stop-color="#28d2b0"/>
+      <stop offset="0.5" stop-color="#25c8c3"/>
+      <stop offset="0.75" stop-color="#22bdd6"/>
+      <stop offset="1" stop-color="#1fb2e9"/>
+    </linearGradient>
+
+    <!-- 放大镜圆环与手柄冷白渐变 -->
+    <linearGradient id="ringGrad" gradientUnits="userSpaceOnUse" x1="1058" y1="902" x2="992" y2="1144">
+      <stop offset="0" stop-color="#fcfeff"/>
+      <stop offset="0.45" stop-color="#eef6fa"/>
+      <stop offset="1" stop-color="#d8eaf2"/>
+    </linearGradient>
+    <linearGradient id="handleGrad" gradientUnits="userSpaceOnUse" x1="1100" y1="1100" x2="1218" y2="1218">
+      <stop offset="0" stop-color="#f4fbfc"/>
+      <stop offset="1" stop-color="#dcebf2"/>
+    </linearGradient>
+
+    <!-- 箭头渐隐渐变：尾部透明 -> 箭头头部亮白 -->
+    <linearGradient id="arrowFadeGrad" gradientUnits="userSpaceOnUse" x1="1312" y1="883" x2="1124" y2="892">
+      <stop offset="0" stop-color="#ffffff" stop-opacity="0.04"/>
+      <stop offset="0.08" stop-color="#ffffff" stop-opacity="0.14"/>
+      <stop offset="0.22" stop-color="#ffffff" stop-opacity="0.30"/>
+      <stop offset="0.40" stop-color="#ffffff" stop-opacity="0.42"/>
+      <stop offset="0.55" stop-color="#ffffff" stop-opacity="0.55"/>
+      <stop offset="0.72" stop-color="#ffffff" stop-opacity="0.62"/>
+      <stop offset="1" stop-color="#ffffff" stop-opacity="0.70"/>
+    </linearGradient>
+
+    <!-- 柔和投影滤镜 -->
+    <filter id="bubbleShadow" x="-20%" y="-20%" width="140%" height="150%" color-interpolation-filters="sRGB">
+      <feDropShadow dx="0" dy="10" stdDeviation="16" flood-color="#0b5c96" flood-opacity="0.10"/>
+    </filter>
+    <filter id="mgShadow" x="-30%" y="-30%" width="170%" height="170%" color-interpolation-filters="sRGB">
+      <feDropShadow dx="0" dy="10" stdDeviation="11" flood-color="#07556e" flood-opacity="0.20"/>
+    </filter>
+  </defs>
+
+  <!-- viewBox 紧贴渐变圆角外框，圆角外完全透明（已去掉原图外圈白边） -->
+  <g transform="scale(0.7507331378) translate(-341, -341)">
+    <!-- 圆角渐变外框与内白底 -->
+    <rect x="341" y="341" width="1364" height="1364" rx="305" fill="url(#frameGrad)"/>
+    <rect x="397" y="397" width="1252" height="1252" rx="249" fill="url(#innerBgGrad)"/>
+
+    <!-- 左蓝色对话气泡 -->
+    <path d="M 638.61 1260.98 Q 646.81 1268.32 643.8 1283.02 L 626.29 1368.68 Q 618.42 1407.19 652.72 1387.99 L 742 1338.01 Q 755.09 1330.68 765.55 1334.09 A 329.1 329.1 0 1 0 638.61 1260.98 Z" fill="url(#leftBubbleGrad)" filter="url(#bubbleShadow)"/>
+
+    <!-- 右绿色对话气泡（镜像对称） -->
+    <path d="M 1408.99 1260.98 Q 1400.79 1268.32 1403.8 1283.02 L 1421.31 1368.68 Q 1429.18 1407.19 1394.88 1387.99 L 1305.6 1338.01 Q 1292.51 1330.68 1282.05 1334.09 A 329.1 329.1 0 1 1 1408.99 1260.98 Z" fill="url(#rightBubbleGrad)" filter="url(#bubbleShadow)"/>
+
+    <!-- 重叠透镜区域（精确两圆相交透镜路径） -->
+    <path d="M 1023.8 732.81 A 329.1 329.1 0 0 0 1023.8 1306.19 A 329.1 329.1 0 0 0 1023.8 732.81 Z" fill="url(#lensGrad)"/>
+
+    <!-- 左侧气泡文字条（4 条，白色 39% 不透明度） -->
+    <g fill="#ffffff" fill-opacity="0.39">
+      <rect x="637" y="913" width="181" height="22" rx="11"/>
+      <rect x="637" y="970" width="181" height="22" rx="11"/>
+      <rect x="637" y="1027" width="181" height="22" rx="11"/>
+      <rect x="637" y="1084" width="120" height="22" rx="11"/>
+    </g>
+
+    <!-- 右侧气泡文字条（3 条） -->
+    <g fill="#ffffff" fill-opacity="0.39">
+      <rect x="1229" y="970" width="182" height="22" rx="11"/>
+      <rect x="1229" y="1027" width="182" height="22" rx="11"/>
+      <rect x="1229" y="1084" width="113" height="22" rx="11"/>
+    </g>
+
+    <!-- 右上循环箭头（完整闭合轮廓，透明度沿曲线渐显） -->
+    <path id="trArrowShape" d="M 1116.8 897.9 Q 1115.7 894.0 1119.2 871.0 Q 1122.7 848.0 1124.4 845.0 Q 1126.2 842.0 1129.1 840.6 Q 1132.0 839.2 1135.0 839.7 Q 1138.0 840.2 1140.3 843.1 Q 1142.5 846.0 1141.8 856.6 Q 1141.0 867.1 1150.5 859.4 Q 1160.0 851.6 1170.0 846.6 Q 1180.0 841.6 1190.5 838.5 Q 1201.0 835.4 1215.0 834.5 Q 1229.0 833.6 1241.5 835.6 Q 1254.0 837.7 1265.5 841.9 Q 1277.0 846.2 1285.5 851.3 Q 1294.0 856.4 1301.9 865.2 Q 1309.8 874.0 1306.9 877.9 Q 1304.0 881.9 1293.0 874.6 Q 1282.0 867.4 1271.5 862.6 Q 1261.0 857.8 1250.0 855.3 Q 1239.0 852.8 1228.0 852.8 Q 1217.0 852.9 1203.4 855.9 Q 1189.9 859.0 1173.9 866.8 Q 1158.0 874.6 1153.2 875.3 Q 1148.4 876.0 1147.6 877.5 Q 1146.8 879.0 1148.9 878.1 Q 1151.0 877.1 1152.0 880.1 Q 1153.0 883.1 1161.5 881.9 Q 1170.0 880.6 1173.5 882.0 Q 1177.0 883.5 1178.4 887.8 Q 1179.8 892.0 1176.4 895.7 Q 1173.0 899.5 1149.0 902.5 Q 1125.0 905.5 1121.5 903.7 Q 1118.0 901.9 1116.8 897.9 Z" fill="url(#arrowFadeGrad)"/>
+    <!-- 左下循环箭头（与右上箭头绕中心 180° 旋转对称） -->
+    <use href="#trArrowShape" transform="rotate(180 1023.8 1023)"/>
+
+    <!-- 放大镜（含内部柱状图） -->
+    <g filter="url(#mgShadow)">
+      <!-- 手柄（置于圆环下方，根部被圆环自然覆盖） -->
+      <line x1="1107" y1="1107" x2="1203" y2="1203" stroke="url(#handleGrad)" stroke-width="41" stroke-linecap="round"/>
+      <!-- 圆环 -->
+      <circle cx="1023.5" cy="1023" r="109.5" fill="none" stroke="url(#ringGrad)" stroke-width="24.5"/>
+      <!-- 镜内四根高低错落的柱状图 -->
+      <g fill="#ffffff" fill-opacity="0.83">
+        <rect x="963.75" y="1030" width="17.5" height="42.5" rx="8.75"/>
+        <rect x="997.75" y="991" width="17.5" height="81.5" rx="8.75"/>
+        <rect x="1031.75" y="1014" width="17.5" height="58.5" rx="8.75"/>
+        <rect x="1065.25" y="972" width="17.5" height="100.5" rx="8.75"/>
+      </g>
+    </g>
+  </g>
+</svg>

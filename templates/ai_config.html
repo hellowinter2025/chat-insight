@@ -1,0 +1,380 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>AI分析配置 - 聊天记录分析系统</title>
+    <link rel="icon" type="image/svg+xml" href="{{ url_for('static', filename='images/app-icon.svg') }}?v=20261229">
+    <link rel="alternate icon" type="image/x-icon" href="{{ url_for('static', filename='images/favicon.ico') }}?v=20261229">
+    <link href="{{ url_for('static', filename='vendor/bootstrap.min.css') }}" rel="stylesheet">
+    <link href="{{ url_for('static', filename='vendor/bootstrap-icons/bootstrap-icons.min.css') }}" rel="stylesheet">
+</head>
+<body>
+    <div class="container-fluid">
+        <div class="row">
+            <!-- 侧边栏 -->
+            <nav class="col-md-3 col-lg-2 d-md-block bg-light sidebar">
+                <div class="position-sticky pt-3">
+                    <ul class="nav flex-column">
+                        <li class="nav-item">
+                            <a class="nav-link" href="/">
+                                <i class="bi bi-house me-2"></i>首页
+                            </a>
+                        </li>
+                        <li class="nav-item">
+                            <a class="nav-link" href="/import">
+                                <i class="bi bi-cloud-upload me-2"></i>数据导入
+                            </a>
+                        </li>
+                        <li class="nav-item">
+                            <a class="nav-link" href="/report-center">
+                                <i class="bi bi-bar-chart-line me-2"></i>报告中心
+                            </a>
+                        </li>
+                        <li class="nav-item">
+                            <a class="nav-link active" href="/ai-config">
+                                <i class="bi bi-robot me-2"></i>AI配置
+                            </a>
+                        </li>
+                    </ul>
+                </div>
+            </nav>
+
+            <!-- 主内容区 -->
+            <main class="col-md-9 ms-sm-auto col-lg-10 px-md-4">
+                <div class="d-flex justify-content-between flex-wrap flex-md-nowrap align-items-center pt-3 pb-2 mb-3 border-bottom">
+                    <h1 class="h2">
+                        <i class="bi bi-gear-wide-connected me-2"></i>AI分析配置
+                    </h1>
+                </div>
+
+                <div class="row">
+                    <!-- AI模型配置 -->
+                    <div class="col-lg-8">
+                        <div class="card mb-4">
+                            <div class="card-header">
+                                <h5 class="mb-0">
+                                    <i class="bi bi-cpu me-2"></i>AI模型配置
+                                </h5>
+                            </div>
+                            <div class="card-body">
+                                <form id="aiConfigForm">
+                                    <div class="mb-3">
+                                        <label class="form-label">AI提供商</label>
+                                        <select class="form-select" id="aiProvider">
+                                            <option value="nvidia" selected>NVIDIA Llama3.1 Nemotron</option>
+                                            <option value="openai">OpenAI GPT</option>
+                                            <option value="anthropic">Anthropic Claude</option>
+                                            <option value="local">本地模型</option>
+                                        </select>
+                                    </div>
+
+                                    <div class="mb-3">
+                                        <label class="form-label">API密钥</label>
+                                        <input type="password" class="form-control" id="apiKey" placeholder="请输入API密钥">
+                                        <div class="form-text">密钥将被安全存储，不会在界面中显示</div>
+                                    </div>
+
+                                    <div class="mb-3">
+                                        <label class="form-label">模型参数</label>
+                                        <div class="row g-2">
+                                            <div class="col-md-6">
+                                                <label class="form-label">温度 (Temperature)</label>
+                                                <input type="range" class="form-range" id="temperature" min="0" max="1" step="0.1" value="0.7">
+                                                <div class="d-flex justify-content-between small text-muted">
+                                                    <span>精确</span>
+                                                    <span id="tempValue">0.7</span>
+                                                    <span>创造性</span>
+                                                </div>
+                                            </div>
+                                            <div class="col-md-6">
+                                                <label class="form-label">最大令牌数</label>
+                                                <input type="number" class="form-control" id="maxTokens" value="2048" min="100" max="8192">
+                                            </div>
+                                        </div>
+                                    </div>
+
+                                    <div class="mb-3">
+                                        <label class="form-label">分析深度</label>
+                                        <select class="form-select" id="analysisDepth">
+                                            <option value="basic">基础分析</option>
+                                            <option value="standard" selected>标准分析</option>
+                                            <option value="comprehensive">深度分析</option>
+                                        </select>
+                                        <div class="form-text">影响分析的详细程度和处理时间</div>
+                                    </div>
+
+                                    <button type="submit" class="btn btn-primary">
+                                        <i class="bi bi-save me-2"></i>保存配置
+                                    </button>
+                                    <button type="button" class="btn btn-outline-secondary" onclick="testConnection()">
+                                        <i class="bi bi-plug me-2"></i>测试连接
+                                    </button>
+                                </form>
+                            </div>
+                        </div>
+
+                        <!-- 分析模板 -->
+                        <div class="card">
+                            <div class="card-header">
+                                <h5 class="mb-0">
+                                    <i class="bi bi-file-earmark-text me-2"></i>分析模板
+                                </h5>
+                            </div>
+                            <div class="card-body">
+                                <div class="mb-3">
+                                    <label class="form-label">个人风格分析模板</label>
+                                    <textarea class="form-control" id="personalStyleTemplate" rows="4" placeholder="请输入个人风格分析的提示词模板...">{user_name}的聊天风格分析：
+- 语言特点：[分析用户的用词习惯、语气等]
+- 表达方式：[分析用户的表达偏好]
+- 情感倾向：[分析用户的情感表达模式]</textarea>
+                                </div>
+
+                                <div class="mb-3">
+                                    <label class="form-label">社交模式分析模板</label>
+                                    <textarea class="form-control" id="socialPatternTemplate" rows="4" placeholder="请输入社交模式分析的提示词模板...">社交互动模式分析：
+- 主动性：[分析用户在对话中的主动性]
+- 回复及时性：[分析回复速度特征]
+- 话题引导能力：[分析话题转换和引导能力]</textarea>
+                                </div>
+
+                                <button type="button" class="btn btn-success" onclick="saveTemplates()">
+                                    <i class="bi bi-save me-2"></i>保存模板
+                                </button>
+                                <button type="button" class="btn btn-outline-info" onclick="resetTemplates()">
+                                    <i class="bi bi-arrow-counterclockwise me-2"></i>恢复默认
+                                </button>
+                            </div>
+                        </div>
+                    </div>
+
+                    <!-- 状态监控 -->
+                    <div class="col-lg-4">
+                        <div class="card mb-4">
+                            <div class="card-header">
+                                <h5 class="mb-0">
+                                    <i class="bi bi-activity me-2"></i>状态监控
+                                </h5>
+                            </div>
+                            <div class="card-body">
+                                <div class="d-grid gap-2">
+                                    <div class="d-flex justify-content-between align-items-center">
+                                        <span>AI服务状态</span>
+                                        <span class="badge bg-success" id="serviceStatus">在线</span>
+                                    </div>
+                                    <div class="d-flex justify-content-between align-items-center">
+                                        <span>本月使用量</span>
+                                        <span id="usageCount">12/1000</span>
+                                    </div>
+                                    <div class="d-flex justify-content-between align-items-center">
+                                        <span>平均响应时间</span>
+                                        <span id="avgResponseTime">1.2s</span>
+                                    </div>
+                                </div>
+
+                                <hr>
+
+                                <h6>最近分析记录</h6>
+                                <div class="list-group list-group-flush" id="recentAnalyses">
+                                    <div class="list-group-item">
+                                        <div class="d-flex w-100 justify-content-between">
+                                            <h6 class="mb-1">张三个人报告</h6>
+                                            <small class="text-muted">2小时前</small>
+                                        </div>
+                                        <p class="mb-1">完成了个人风格和社交模式分析</p>
+                                        <small class="text-success">成功</small>
+                                    </div>
+                                    <div class="list-group-item">
+                                        <div class="d-flex w-100 justify-content-between">
+                                            <h6 class="mb-1">李四&王五对比</h6>
+                                            <small class="text-muted">昨天</small>
+                                        </div>
+                                        <p class="mb-1">双人互动模式深度分析</p>
+                                        <small class="text-warning">处理中</small>
+                                    </div>
+                                </div>
+                            </div>
+                        </div>
+
+                        <!-- 快捷操作 -->
+                        <div class="card">
+                            <div class="card-header">
+                                <h5 class="mb-0">
+                                    <i class="bi bi-lightning me-2"></i>快捷操作
+                                </h5>
+                            </div>
+                            <div class="card-body">
+                                <div class="d-grid gap-2">
+                                    <button class="btn btn-outline-primary" onclick="quickAnalyzeRecent()">
+                                        <i class="bi bi-clock-history me-2"></i>分析最近数据
+                                    </button>
+                                    <button class="btn btn-outline-success" onclick="batchAnalyze()">
+                                        <i class="bi bi-collection me-2"></i>批量分析
+                                    </button>
+                                    <button class="btn btn-outline-info" onclick="exportAnalysisResults()">
+                                        <i class="bi bi-download me-2"></i>导出分析结果
+                                    </button>
+                                </div>
+                            </div>
+                        </div>
+                    </div>
+                </div>
+            </main>
+        </div>
+    </div>
+
+    <script src="{{ url_for('static', filename='vendor/bootstrap.bundle.min.js') }}"></script>
+    <script>
+        // 温度滑块实时显示
+        document.getElementById('temperature').addEventListener('input', function() {
+            document.getElementById('tempValue').textContent = this.value;
+        });
+
+        // 表单提交
+        document.getElementById('aiConfigForm').addEventListener('submit', function(e) {
+            e.preventDefault();
+            saveConfiguration();
+        });
+
+        function saveConfiguration() {
+            const config = {
+                provider: document.getElementById('aiProvider').value,
+                apiKey: document.getElementById('apiKey').value,
+                temperature: parseFloat(document.getElementById('temperature').value),
+                maxTokens: parseInt(document.getElementById('maxTokens').value),
+                analysisDepth: document.getElementById('analysisDepth').value
+            };
+
+            // 发送到后端保存
+            fetch('/api/ai/config', {
+                method: 'POST',
+                headers: {
+                    'Content-Type': 'application/json'
+                },
+                body: JSON.stringify(config)
+            })
+            .then(response => response.json())
+            .then(data => {
+                if (data.success) {
+                    showAlert('配置保存成功！', 'success');
+                } else {
+                    showAlert('配置保存失败：' + data.message, 'danger');
+                }
+            })
+            .catch(error => {
+                showAlert('网络错误：' + error.message, 'danger');
+            });
+        }
+
+        function testConnection() {
+            const testBtn = event.target;
+            const originalText = testBtn.innerHTML;
+            testBtn.innerHTML = '<span class="spinner-border spinner-border-sm me-2"></span>测试中...';
+            testBtn.disabled = true;
+
+            fetch('/api/ai/test-connection')
+            .then(response => response.json())
+            .then(data => {
+                if (data.success) {
+                    showAlert('连接测试成功！', 'success');
+                    document.getElementById('serviceStatus').className = 'badge bg-success';
+                    document.getElementById('serviceStatus').textContent = '在线';
+                } else {
+                    showAlert('连接测试失败：' + data.message, 'danger');
+                    document.getElementById('serviceStatus').className = 'badge bg-danger';
+                    document.getElementById('serviceStatus').textContent = '离线';
+                }
+            })
+            .catch(error => {
+                showAlert('测试失败：' + error.message, 'danger');
+                document.getElementById('serviceStatus').className = 'badge bg-danger';
+                document.getElementById('serviceStatus').textContent = '离线';
+            })
+            .finally(() => {
+                testBtn.innerHTML = originalText;
+                testBtn.disabled = false;
+            });
+        }
+
+        function saveTemplates() {
+            const templates = {
+                personalStyle: document.getElementById('personalStyleTemplate').value,
+                socialPattern: document.getElementById('socialPatternTemplate').value
+            };
+
+            fetch('/api/ai/templates', {
+                method: 'POST',
+                headers: {
+                    'Content-Type': 'application/json'
+                },
+                body: JSON.stringify(templates)
+            })
+            .then(response => response.json())
+            .then(data => {
+                if (data.success) {
+                    showAlert('模板保存成功！', 'success');
+                } else {
+                    showAlert('模板保存失败：' + data.message, 'danger');
+                }
+            });
+        }
+
+        function resetTemplates() {
+            if (confirm('确定要恢复默认模板吗？')) {
+                document.getElementById('personalStyleTemplate').value = '';
+                document.getElementById('socialPatternTemplate').value = '';
+                showAlert('模板已重置为默认值', 'info');
+            }
+        }
+
+        function quickAnalyzeRecent() {
+            // 快速分析最近数据的逻辑
+            showAlert('开始分析最近数据...', 'info');
+        }
+
+        function batchAnalyze() {
+            // 批量分析逻辑
+            showAlert('批量分析功能即将推出', 'warning');
+        }
+
+        function exportAnalysisResults() {
+            // 导出分析结果逻辑
+            showAlert('导出功能即将推出', 'warning');
+        }
+
+        function showAlert(message, type) {
+            const alertDiv = document.createElement('div');
+            alertDiv.className = `alert alert-${type} alert-dismissible fade show position-fixed`;
+            alertDiv.style.top = '20px';
+            alertDiv.style.right = '20px';
+            alertDiv.style.zIndex = '9999';
+            alertDiv.innerHTML = `
+                ${message}
+                <button type="button" class="btn-close" data-bs-dismiss="alert"></button>
+            `;
+            document.body.appendChild(alertDiv);
+
+            setTimeout(() => {
+                if (alertDiv.parentNode) {
+                    alertDiv.remove();
+                }
+            }, 3000);
+        }
+
+        // 页面加载时获取当前配置
+        document.addEventListener('DOMContentLoaded', function() {
+            fetch('/api/ai/config')
+            .then(response => response.json())
+            .then(data => {
+                if (data.config) {
+                    document.getElementById('aiProvider').value = data.config.provider || 'nvidia';
+                    document.getElementById('temperature').value = data.config.temperature || 0.7;
+                    document.getElementById('tempValue').textContent = data.config.temperature || 0.7;
+                    document.getElementById('maxTokens').value = data.config.maxTokens || 2048;
+                    document.getElementById('analysisDepth').value = data.config.analysisDepth || 'standard';
+                }
+            });
+        });
+    </script>
+</body>
+</html>

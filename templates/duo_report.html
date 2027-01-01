@@ -1,0 +1,527 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>双人聊天报告</title>
+    <link rel="icon" type="image/svg+xml" href="{{ url_for('static', filename='images/app-icon.svg') }}?v=20261229">
+    <link rel="alternate icon" type="image/x-icon" href="{{ url_for('static', filename='images/favicon.ico') }}?v=20261229">
+    <link href="{{ url_for('static', filename='vendor/bootstrap.min.css') }}" rel="stylesheet">
+    <link href="{{ url_for('static', filename='vendor/bootstrap-icons/bootstrap-icons.min.css') }}" rel="stylesheet">
+    <style>
+        body {
+            background-color: #f8f9fa;
+        }
+        .report-header {
+            background: linear-gradient(135deg, #667eea 0%, #764ba2 100%);
+            color: white;
+            padding: 2rem 0;
+            margin-bottom: 2rem;
+        }
+        .participant-card {
+            transition: transform 0.2s;
+        }
+        .participant-card:hover {
+            transform: translateY(-5px);
+        }
+        .chart-container {
+            background: white;
+            border-radius: 8px;
+            padding: 1rem;
+            margin-bottom: 1rem;
+            box-shadow: 0 0.125rem 0.25rem rgba(0, 0, 0, 0.075);
+        }
+        .interaction-flow {
+            height: 300px;
+            overflow-y: auto;
+            background: #f8f9fa;
+            border-radius: 4px;
+            padding: 1rem;
+        }
+        .flow-item {
+            margin-bottom: 0.5rem;
+            padding: 0.5rem;
+            border-radius: 4px;
+        }
+        .user1-bg { background-color: #e3f2fd; }
+        .user2-bg { background-color: #f3e5f5; }
+        .ai-insight {
+            background-color: #fff3cd;
+            border-left: 4px solid #ffc107;
+        }
+    </style>
+</head>
+<body>
+    <div class="report-header">
+        <div class="container">
+            <div class="row">
+                <div class="col-12 text-center">
+                    <h1><i class="bi bi-people me-3"></i>双人聊天报告</h1>
+                    <p class="lead" id="report-period">请选择两位用户生成报告</p>
+                </div>
+            </div>
+        </div>
+    </div>
+
+    <div class="container">
+        <!-- 用户选择 -->
+        <div class="row mb-4" id="selection-section">
+            <div class="col-12">
+                <div class="card">
+                    <div class="card-header">
+                        <h5 class="mb-0"><i class="bi bi-person-lines-fill me-2"></i>选择对话双方</h5>
+                    </div>
+                    <div class="card-body">
+                        <div class="row">
+                            <div class="col-md-5">
+                                <label class="form-label">用户1</label>
+                                <select class="form-select" id="user1-select">
+                                    <option value="">选择用户...</option>
+                                </select>
+                            </div>
+                            <div class="col-md-2 text-center align-self-center">
+                                <i class="bi bi-arrow-left-right fs-3 text-primary"></i>
+                            </div>
+                            <div class="col-md-5">
+                                <label class="form-label">用户2</label>
+                                <select class="form-select" id="user2-select">
+                                    <option value="">选择用户...</option>
+                                </select>
+                            </div>
+                        </div>
+                        <div class="row mt-3">
+                            <div class="col-md-4">
+                                <label class="form-label">开始日期</label>
+                                <input type="date" class="form-control" id="start-date">
+                            </div>
+                            <div class="col-md-4">
+                                <label class="form-label">结束日期</label>
+                                <input type="date" class="form-control" id="end-date">
+                            </div>
+                            <div class="col-md-4">
+                                <div class="form-check mb-2">
+                                    <input class="form-check-input" type="checkbox" id="use-ai-duo">
+                                    <label class="form-check-label" for="use-ai-duo">
+                                        启用AI分析
+                                    </label>
+                                </div>
+                                <button class="btn btn-primary w-100" onclick="generateDuoReport()">
+                                    <i class="bi bi-graph-up me-1"></i>生成双人报告
+                                </button>
+                            </div>
+                        </div>
+                    </div>
+                </div>
+            </div>
+        </div>
+
+        <!-- 加载状态 -->
+        <div class="row" id="loading-section" style="display: none;">
+            <div class="col-12 text-center">
+                <div class="spinner-border text-primary mb-3" style="width: 3rem; height: 3rem;"></div>
+                <h4>正在生成双人报告...</h4>
+                <p class="text-muted">分析两人的对话模式和互动特点</p>
+            </div>
+        </div>
+
+        <!-- 报告内容 -->
+        <div id="report-content" style="display: none;">
+            <!-- 参与者信息 -->
+            <div class="row mb-4">
+                <div class="col-md-6">
+                    <div class="card participant-card">
+                        <div class="card-body text-center">
+                            <div class="mb-3">
+                                <i class="bi bi-person-circle fs-1 text-primary"></i>
+                            </div>
+                            <h5 id="user1-name">用户1</h5>
+                            <p class="text-muted mb-1" id="user1-platform">平台</p>
+                            <p class="mb-0" id="user1-stats">消息统计</p>
+                        </div>
+                    </div>
+                </div>
+                <div class="col-md-6">
+                    <div class="card participant-card">
+                        <div class="card-body text-center">
+                            <div class="mb-3">
+                                <i class="bi bi-person-circle fs-1 text-success"></i>
+                            </div>
+                            <h5 id="user2-name">用户2</h5>
+                            <p class="text-muted mb-1" id="user2-platform">平台</p>
+                            <p class="mb-0" id="user2-stats">消息统计</p>
+                        </div>
+                    </div>
+                </div>
+            </div>
+
+            <!-- 基础统计 -->
+            <div class="row mb-4">
+                <div class="col-12">
+                    <div class="card">
+                        <div class="card-header">
+                            <h5 class="mb-0"><i class="bi bi-bar-chart me-2"></i>对话基础统计</h5>
+                        </div>
+                        <div class="card-body">
+                            <div class="row text-center">
+                                <div class="col-md-3">
+                                    <h3 class="text-primary" id="total-messages">0</h3>
+                                    <p class="text-muted">总消息数</p>
+                                </div>
+                                <div class="col-md-3">
+                                    <h3 class="text-success" id="total-days">0</h3>
+                                    <p class="text-muted">活跃天数</p>
+                                </div>
+                                <div class="col-md-3">
+                                    <h3 class="text-warning" id="balance-ratio">0</h3>
+                                    <p class="text-muted">互动平衡度</p>
+                                </div>
+                                <div class="col-md-3">
+                                    <h3 class="text-info" id="avg-reply-time">0</h3>
+                                    <p class="text-muted">平均回复时间(分钟)</p>
+                                </div>
+                            </div>
+                        </div>
+                    </div>
+                </div>
+            </div>
+
+            <!-- 时间分布图表 -->
+            <div class="row mb-4">
+                <div class="col-md-6">
+                    <div class="chart-container">
+                        <h5><i class="bi bi-clock me-2"></i>24小时活跃分布</h5>
+                        <canvas id="hourly-chart" height="300"></canvas>
+                    </div>
+                </div>
+                <div class="col-md-6">
+                    <div class="chart-container">
+                        <h5><i class="bi bi-calendar-week me-2"></i>星期活跃分布</h5>
+                        <canvas id="weekday-chart" height="300"></canvas>
+                    </div>
+                </div>
+            </div>
+
+            <!-- 对话流向 -->
+            <div class="row mb-4">
+                <div class="col-12">
+                    <div class="card">
+                        <div class="card-header">
+                            <h5 class="mb-0"><i class="bi bi-chat-dots me-2"></i>对话流向分析</h5>
+                        </div>
+                        <div class="card-body">
+                            <div class="interaction-flow" id="conversation-flow">
+                                加载中...
+                            </div>
+                        </div>
+                    </div>
+                </div>
+            </div>
+
+            <!-- 关键词分析 -->
+            <div class="row mb-4">
+                <div class="col-12">
+                    <div class="card">
+                        <div class="card-header">
+                            <h5 class="mb-0"><i class="bi bi-hash me-2"></i>共同关键词</h5>
+                        </div>
+                        <div class="card-body">
+                            <div id="keywords-cloud" class="d-flex flex-wrap gap-2">
+                                加载中...
+                            </div>
+                        </div>
+                    </div>
+                </div>
+            </div>
+
+            <!-- AI分析结果 -->
+            <div class="row mb-4" id="ai-analysis-section" style="display: none;">
+                <div class="col-12">
+                    <div class="card ai-insight">
+                        <div class="card-header bg-warning text-dark">
+                            <h5 class="mb-0"><i class="bi bi-robot me-2"></i>AI深度分析</h5>
+                        </div>
+                        <div class="card-body">
+                            <div id="ai-pattern-analysis">
+                                <h6>对话模式分析</h6>
+                                <div id="pattern-analysis-content" class="bg-light p-3 rounded">
+                                    加载中...
+                                </div>
+                            </div>
+                            <hr>
+                            <div id="ai-relationship-insights">
+                                <h6>关系特点洞察</h6>
+                                <div id="relationship-insights-content" class="bg-light p-3 rounded">
+                                    加载中...
+                                </div>
+                            </div>
+                        </div>
+                    </div>
+                </div>
+            </div>
+        </div>
+    </div>
+
+    <script src="{{ url_for('static', filename='vendor/bootstrap.bundle.min.js') }}"></script>
+    <script src="{{ url_for('static', filename='vendor/chart.umd.js') }}"></script>
+    <script>
+        let hourlyChart = null;
+        let weekdayChart = null;
+        let currentReport = null;
+
+        // 页面加载完成后初始化
+        document.addEventListener('DOMContentLoaded', function() {
+            loadUserCandidates();
+            setupDateDefaults();
+        });
+
+        async function loadUserCandidates() {
+            try {
+                const response = await fetch('/api/users');
+                const users = await response.json();
+                
+                const user1Select = document.getElementById('user1-select');
+                const user2Select = document.getElementById('user2-select');
+                
+                user1Select.innerHTML = '<option value="">选择用户...</option>';
+                user2Select.innerHTML = '<option value="">选择用户...</option>';
+                
+                users.forEach(user => {
+                    const option1 = document.createElement('option');
+                    option1.value = user.id;
+                    option1.textContent = `${user.real_name} (${user.platform})`;
+                    user1Select.appendChild(option1);
+                    
+                    const option2 = document.createElement('option');
+                    option2.value = user.id;
+                    option2.textContent = `${user.real_name} (${user.platform})`;
+                    user2Select.appendChild(option2);
+                });
+            } catch (error) {
+                console.error('加载用户列表失败:', error);
+            }
+        }
+
+        function setupDateDefaults() {
+            const today = new Date();
+            const startDate = new Date(today.getFullYear() - 1, today.getMonth(), today.getDate());
+            
+            document.getElementById('start-date').value = startDate.toISOString().split('T')[0];
+            document.getElementById('end-date').value = today.toISOString().split('T')[0];
+        }
+
+        async function generateDuoReport() {
+            const user1Id = document.getElementById('user1-select').value;
+            const user2Id = document.getElementById('user2-select').value;
+            const startDate = document.getElementById('start-date').value;
+            const endDate = document.getElementById('end-date').value;
+            const useAi = document.getElementById('use-ai-duo').checked;
+            
+            if (!user1Id || !user2Id) {
+                alert('请选择两位用户');
+                return;
+            }
+            
+            if (user1Id === user2Id) {
+                alert('请选择不同的用户');
+                return;
+            }
+            
+            // 显示加载状态
+            document.getElementById('selection-section').style.display = 'none';
+            document.getElementById('loading-section').style.display = 'block';
+            document.getElementById('report-content').style.display = 'none';
+            
+            try {
+                const response = await fetch('/api/duo/report', {
+                    method: 'POST',
+                    headers: {
+                        'Content-Type': 'application/json'
+                    },
+                    body: JSON.stringify({
+                        user1_id: parseInt(user1Id),
+                        user2_id: parseInt(user2Id),
+                        start_date: startDate,
+                        end_date: endDate,
+                        use_ai: useAi
+                    })
+                });
+                
+                const data = await response.json();
+                
+                if (data.status === 'success') {
+                    currentReport = data.report;
+                    displayDuoReport(currentReport);
+                    document.getElementById('loading-section').style.display = 'none';
+                    document.getElementById('report-content').style.display = 'block';
+                } else {
+                    throw new Error(data.message || '生成报告失败');
+                }
+            } catch (error) {
+                alert('生成报告失败: ' + error.message);
+                document.getElementById('loading-section').style.display = 'none';
+                document.getElementById('selection-section').style.display = 'block';
+            }
+        }
+
+        function displayDuoReport(report) {
+            if (!report) return;
+            
+            // 更新报告期间显示
+            const periodText = report.period.start_date && report.period.end_date ? 
+                `${report.period.start_date} 至 ${report.period.end_date}` : '全部数据';
+            document.getElementById('report-period').textContent = `分析期间: ${periodText}`;
+            
+            // 显示参与者信息
+            const user1 = report.participants.user1;
+            const user2 = report.participants.user2;
+            
+            document.getElementById('user1-name').textContent = user1.real_name;
+            document.getElementById('user1-platform').textContent = user1.platform.toUpperCase();
+            document.getElementById('user1-stats').textContent = 
+                `消息: ${report.basic_stats.user1_stats.message_count} | 字数: ${report.basic_stats.user1_stats.character_count}`;
+            
+            document.getElementById('user2-name').textContent = user2.real_name;
+            document.getElementById('user2-platform').textContent = user2.platform.toUpperCase();
+            document.getElementById('user2-stats').textContent = 
+                `消息: ${report.basic_stats.user2_stats.message_count} | 字数: ${report.basic_stats.user2_stats.character_count}`;
+            
+            // 显示基础统计
+            document.getElementById('total-messages').textContent = report.basic_stats.total_messages;
+            document.getElementById('total-days').textContent = report.period.total_days;
+            document.getElementById('balance-ratio').textContent = report.basic_stats.interaction_ratio;
+            document.getElementById('avg-reply-time').textContent = report.interaction_analysis.average_reply_time_minutes;
+            
+            // 绘制图表
+            drawCharts(report);
+            
+            // 显示对话流向
+            displayConversationFlow(report.interaction_analysis.conversation_flow, user1, user2);
+            
+            // 显示关键词
+            displayKeywords(report.keywords_analysis.shared_keywords);
+            
+            // 显示AI分析
+            displayAIAnalysis(report.ai_analysis);
+        }
+
+        function drawCharts(report) {
+            // 24小时分布图
+            const hourlyData = report.time_distribution.hourly_distribution || [];
+            const hours = Array.from({length: 24}, (_, i) => `${i}时`);
+            
+            if (hourlyChart) {
+                hourlyChart.destroy();
+            }
+            
+            const hourlyCtx = document.getElementById('hourly-chart').getContext('2d');
+            hourlyChart = new Chart(hourlyCtx, {
+                type: 'bar',
+                data: {
+                    labels: hours,
+                    datasets: [{
+                        label: '消息数量',
+                        data: hourlyData,
+                        backgroundColor: 'rgba(54, 162, 235, 0.7)',
+                        borderColor: 'rgba(54, 162, 235, 1)',
+                        borderWidth: 1
+                    }]
+                },
+                options: {
+                    responsive: true,
+                    scales: {
+                        y: {
+                            beginAtZero: true
+                        }
+                    }
+                }
+            });
+            
+            // 星期分布图
+            const weekdayData = report.time_distribution.weekday_distribution || [];
+            const weekdays = ['周一', '周二', '周三', '周四', '周五', '周六', '周日'];
+            
+            if (weekdayChart) {
+                weekdayChart.destroy();
+            }
+            
+            const weekdayCtx = document.getElementById('weekday-chart').getContext('2d');
+            weekdayChart = new Chart(weekdayCtx, {
+                type: 'bar',
+                data: {
+                    labels: weekdays,
+                    datasets: [{
+                        label: '消息数量',
+                        data: weekdayData,
+                        backgroundColor: 'rgba(255, 99, 132, 0.7)',
+                        borderColor: 'rgba(255, 99, 132, 1)',
+                        borderWidth: 1
+                    }]
+                },
+                options: {
+                    responsive: true,
+                    scales: {
+                        y: {
+                            beginAtZero: true
+                        }
+                    }
+                }
+            });
+        }
+
+        function displayConversationFlow(flowData, user1, user2) {
+            const flowContainer = document.getElementById('conversation-flow');
+            flowContainer.innerHTML = '';
+            
+            flowData.slice(-30).forEach(item => {
+                const isUser1 = item.speaker_id === user1.id;
+                const userName = isUser1 ? user1.real_name : user2.real_name;
+                const bgColorClass = isUser1 ? 'user1-bg' : 'user2-bg';
+                
+                const flowItem = document.createElement('div');
+                flowItem.className = `flow-item ${bgColorClass}`;
+                flowItem.innerHTML = `
+                    <strong>${userName}</strong>: 连续发言 ${item.turn_length} 条
+                `;
+                flowContainer.appendChild(flowItem);
+            });
+        }
+
+        function displayKeywords(keywords) {
+            const cloudContainer = document.getElementById('keywords-cloud');
+            cloudContainer.innerHTML = '';
+            
+            keywords.slice(0, 30).forEach(keyword => {
+                const badge = document.createElement('span');
+                badge.className = 'badge bg-primary';
+                badge.style.fontSize = `${Math.max(0.8, keyword.frequency / 2)}rem`;
+                badge.textContent = `${keyword.word} (${keyword.count})`;
+                cloudContainer.appendChild(badge);
+            });
+        }
+
+        function displayAIAnalysis(aiAnalysis) {
+            const aiSection = document.getElementById('ai-analysis-section');
+            
+            if (aiAnalysis && !aiAnalysis.error) {
+                aiSection.style.display = 'block';
+                
+                if (aiAnalysis.pattern_analysis?.partner_analysis) {
+                    document.getElementById('pattern-analysis-content').innerHTML = 
+                        `<pre class="mb-0">${aiAnalysis.pattern_analysis.partner_analysis}</pre>`;
+                }
+                
+                if (aiAnalysis.relationship_insights) {
+                    const insights = aiAnalysis.relationship_insights;
+                    document.getElementById('relationship-insights-content').innerHTML = `
+                        <p><strong>沟通平衡度:</strong> ${insights.communication_balance}</p>
+                        <p><strong>互动强度:</strong> ${insights.interaction_intensity}</p>
+                        <p><strong>长消息比例:</strong> 用户1 ${insights.long_message_ratio.user1}, 用户2 ${insights.long_message_ratio.user2}</p>
+                    `;
+                }
+            } else {
+                aiSection.style.display = 'none';
+            }
+        }
+    </script>
+</body>
+</html>

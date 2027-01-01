@@ -1,0 +1,94 @@
+{% extends "base.html" %}
+{% set active_page = 'config' %}
+{% block title %}配置管理 - Chat Insight{% endblock %}
+{% block page_title %}配置管理{% endblock %}
+{% block page_subtitle %}为联系人标注真实姓名以合并跨平台身份，并管理同步路径、AI 密钥与系统维护{% endblock %}
+{% block content %}
+<section class="grid cols-2-1" style="grid-template-columns:minmax(0,1.9fr) minmax(340px,1fr)">
+    <article class="panel-card">
+        <div class="panel-header align-items-start">
+            <div>
+                <h2><span class="panel-title-icon"><i class="bi bi-person-vcard"></i></span>用户实名配置</h2>
+                <div class="text-muted small mt-1" id="user-config-summary">默认隐藏群聊，仅显示消息数 ≥ 200 的联系人</div>
+            </div>
+            <button class="btn btn-sm btn-outline-secondary" data-action="reload-users"><i class="bi bi-arrow-clockwise me-1"></i>刷新</button>
+        </div>
+        <div class="toolbar-row mb-3">
+            <div class="search-input-wrap flex-grow-1" style="min-width:200px">
+                <i class="bi bi-search"></i>
+                <input class="form-control form-control-sm" id="user-search" placeholder="搜索姓名、昵称或标识符…">
+            </div>
+            <div class="form-check form-switch mb-0">
+                <input class="form-check-input" type="checkbox" id="filter-min-messages" checked data-action="toggle-user-filter">
+                <label class="form-check-label small" for="filter-min-messages">仅显示 ≥200 条</label>
+            </div>
+            <div class="form-check form-switch mb-0">
+                <input class="form-check-input" type="checkbox" id="show-group-users" data-action="toggle-user-filter">
+                <label class="form-check-label small" for="show-group-users">显示群聊</label>
+            </div>
+        </div>
+        <div class="table-responsive" style="max-height:calc(100vh - 270px);overflow:auto">
+            <table class="table align-middle table-hover compact-user-table" style="table-layout:fixed;min-width:600px">
+                <colgroup><col style="width:104px"><col style="width:128px"><col><col style="width:72px"><col style="width:128px"><col style="width:86px"></colgroup>
+                <thead><tr><th>平台 / 头像</th><th>标识符</th><th>昵称</th><th class="text-end">消息数</th><th>真实姓名（自动保存）</th><th>状态</th></tr></thead>
+                <tbody id="user-config-table"><tr><td colspan="6" class="text-center text-muted py-4">加载中...</td></tr></tbody>
+            </table>
+        </div>
+    </article>
+
+    <div class="d-grid gap-4" style="align-self:start">
+        <article class="panel-card" id="ai-card">
+            <div class="panel-header"><h2><span class="panel-title-icon amber" style="background:rgba(245,158,11,.14);color:#d97706"><i class="bi bi-stars"></i></span>AI 深度分析配置</h2><span class="badge badge-soft-muted" id="ai-key-status">检查中</span></div>
+            <label class="form-label" for="ai-api-key">API Key</label>
+            <input class="form-control form-control-sm mb-2" type="password" id="ai-api-key" placeholder="留空则保持原有密钥不变">
+            <label class="form-label" for="ai-model">模型名称</label>
+            <input class="form-control form-control-sm mb-2" id="ai-model" value="qwen/qwen3.5-397b-a17b">
+            <label class="form-label" for="ai-base-url">接口地址 Base URL</label>
+            <input class="form-control form-control-sm mb-3" id="ai-base-url" value="https://integrate.api.nvidia.com">
+            <button class="btn btn-sm btn-primary w-100" data-action="save-ai-config">保存 AI 配置</button>
+        </article>
+
+        <article class="panel-card">
+            <div class="panel-header"><h2>QQ 备注名解析工具</h2></div>
+            <label class="form-label" for="qq-remark-input">输入 QQ 备注名（如“班级-张三-广东”或“张三123456”）</label>
+            <div class="input-group">
+                <input class="form-control" id="qq-remark-input" placeholder="输入备注名…">
+                <button class="btn btn-outline-primary" data-action="parse-qq-remark">解析</button>
+            </div>
+            <div class="result-box mt-3" id="remark-result" hidden>解析出的姓名：<strong id="parsed-name"></strong></div>
+        </article>
+
+        <article class="panel-card">
+            <div class="panel-header"><h2><span class="panel-title-icon sky"><i class="bi bi-folder2"></i></span>数据与集成路径</h2></div>
+            <label class="form-label" for="wechat-path">微信 / Moect 默认导出路径</label>
+            <input class="form-control form-control-sm mb-2" id="wechat-path" value="{{ app_config.paths.wechat_data }}">
+            <label class="form-label" for="moect-export-path">Moect 导出批次扫描目录</label>
+            <input class="form-control form-control-sm mb-2" id="moect-export-path" value="{{ app_config.paths.moect_export }}">
+            <label class="form-label" for="moect-mcp-path">MoectMCP.exe 路径</label>
+            <input class="form-control form-control-sm mb-2" id="moect-mcp-path" value="{{ app_config.paths.moect_mcp }}">
+            <hr class="my-3" style="border-color:var(--border)">
+            <label class="form-label" for="qce-dir-path">QCE v6.4.4 安装目录</label>
+            <input class="form-control form-control-sm mb-2" id="qce-dir-path" value="{{ app_config.paths.qce_dir }}">
+            <div class="row g-2 mb-2">
+                <div class="col-5">
+                    <label class="form-label" for="qce-port-input">QCE 端口</label>
+                    <input class="form-control form-control-sm" type="number" id="qce-port-input" value="{{ app_config.paths.qce_port }}">
+                </div>
+                <div class="col-7">
+                    <label class="form-label" for="qce-token-input">QCE Token（留空自动读取）</label>
+                    <input class="form-control form-control-sm" type="password" id="qce-token-input" value="{{ app_config.paths.qce_token }}" placeholder="自动读取 security.json">
+                </div>
+            </div>
+            <label class="form-label" for="qq-path">QQ 本地导出文件夹（备用导入）</label>
+            <input class="form-control form-control-sm mb-3" id="qq-path" value="{{ app_config.paths.qq_data }}">
+            <button class="btn btn-success w-100" data-action="save-paths"><i class="bi bi-check2 me-1"></i>保存全部路径配置</button>
+        </article>
+
+        <article class="panel-card danger-zone">
+            <div class="panel-header"><h2 class="text-danger"><i class="bi bi-exclamation-triangle me-2"></i>危险操作</h2></div>
+            <p class="text-muted small">清空数据库会删除全部聊天记录、联系人和导入历史（不会删除磁盘上的原始导出文件）。</p>
+            <button class="btn btn-outline-danger btn-sm w-100" data-action="cleanup-db"><i class="bi bi-trash3 me-1"></i>清空数据库全部数据</button>
+        </article>
+    </div>
+</section>
+{% endblock %}
