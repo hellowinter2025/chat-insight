@@ -26,6 +26,7 @@ from utils.memory_manager import get_global_memory_manager
 from utils.progress_tracker import get_global_progress_tracker
 from utils.thread_pool import get_global_thread_pool
 from utils.report_accumulators import BasicAccumulator, TimeAccumulator
+from utils.person_identity import load_person_identity
 from utils.message_scan import (
     WECHAT_SELF_SQL as _WECHAT_SELF_SQL,
     WORD_TYPES as _WORD_TYPES,
@@ -38,6 +39,24 @@ from utils.message_scan import (
 
 # 全局实例
 _global_report_generator = None
+
+# 非真人联系人（系统通知/邮箱提醒/文件传输等）：不进入「我最主动 / 他最主动」占比榜单
+_NON_PERSON_KEYWORDS = (
+    '文件传输', '微信团队', '微信支付', '服务通知', '订阅号', '公众号',
+    'QQ团队', 'QQ邮箱', '邮箱提醒', '系统消息', '系统通知', '群助手', '折叠的群聊',
+)
+
+
+def _is_non_person_friend(name: Any, identifiers) -> bool:
+    text = str(name or '')
+    if any(keyword in text for keyword in _NON_PERSON_KEYWORDS):
+        return True
+    for ident in identifiers or ():
+        low = str(ident or '').lower()
+        if 'openim' in low or 'qqmail' in low or 'weixin' in low and 'gh_' in low:
+            return True
+    return False
+
 
 _ROW_CHUNK = 65536
 
@@ -449,10 +468,12 @@ class UnifiedReportGenerator:
             conn.close()
             return None
 
+        # 同一人的 QQ / 微信账号合并为同一展示名，后续好友维度统计自动跨平台合并
+        identity = load_person_identity(conn)
         users_map: Dict[Any, tuple] = {}
         for uid, real_name, nickname, identifier in conn.execute(
                 'SELECT id, real_name, nickname, identifier FROM users'):
-            users_map[uid] = (real_name or '', nickname or '', identifier or '')
+            users_map[uid] = (identity.display_by_uid.get(uid, real_name or ''), nickname or '', identifier or '')
 
         _p(4, '正在识别本人账号与群成员信息...')
         from analyzers.duo_report_generator import _self_sender_ids
@@ -545,10 +566,12 @@ class UnifiedReportGenerator:
         cursor = conn.cursor()
 
         # 用户映射（672 行）替代 JOIN，同时拿到真实姓名/昵称/标识符
+        # 同一人的 QQ / 微信账号先按实名/昵称归并为统一展示名，后续好友统计自动合并
+        identity = load_person_identity(conn)
         users_map: Dict[Any, tuple] = {}
         for uid, real_name, nickname, identifier in conn.execute(
                 'SELECT id, real_name, nickname, identifier FROM users'):
-            users_map[uid] = (real_name or '', nickname or '', identifier or '')
+            users_map[uid] = (identity.display_by_uid.get(uid, real_name or ''), nickname or '', identifier or '')
 
         start_datetime = f"{params['start_date']} 00:00:00"
         end_datetime = params['end_date']
@@ -1182,6 +1205,8 @@ class UnifiedReportGenerator:
                         'sent_words': 0,
                         'received_words': 0,
                         'platforms': set(),
+                        'uid_counts': {},
+                        'identifiers': set(),
                         'user_id': msg.get('user_id'),
                         'avatar': msg.get('avatar_url', ''),
                         'first_message': msg['timestamp'],
@@ -1189,6 +1214,13 @@ class UnifiedReportGenerator:
                     }
                 
                 stats = friend_stats[friend_name]
+                uid = msg.get('user_id')
+                if uid is not None:
+                    uid_counts = stats['uid_counts']
+                    uid_counts[uid] = uid_counts.get(uid, 0) + 1
+                identifier = msg.get('identifier')
+                if identifier:
+                    stats['identifiers'].add(identifier)
                 if not stats.get('avatar') and msg.get('avatar_url'):
                     stats['avatar'] = msg.get('avatar_url')
                 stats['message_count'] += 1
@@ -1209,7 +1241,14 @@ class UnifiedReportGenerator:
             for stats in friend_stats.values():
                 stats['avg_length'] = stats['word_count'] / stats['message_count'] if stats['message_count'] else 0
                 stats['sent_ratio'] = round(stats['sent_count'] / stats['message_count'] * 100, 2) if stats['message_count'] else 0
+                stats['received_ratio'] = round(stats['received_count'] / stats['message_count'] * 100, 2) if stats['message_count'] else 0
                 stats['platforms'] = '+'.join(sorted(stats['platforms']))
+                # 同一人跨平台合并后，取消息最多的那个账号作为头像 / user_id 代表
+                uid_counts = stats.pop('uid_counts', None) or {}
+                if uid_counts:
+                    rep_uid = max(uid_counts.items(), key=lambda kv: kv[1])[0]
+                    stats['user_id'] = rep_uid
+                    stats['avatar'] = f'/api/users/{rep_uid}/avatar'
             
             ranking_limit = params.get('ranking_limit', 20)
             sorted_friends = sorted(friend_stats.items(), key=lambda x: x[1]['message_count'], reverse=True)
@@ -1244,21 +1283,55 @@ class UnifiedReportGenerator:
                     for i, (name, stats) in enumerate(sorted(friend_stats.items(), key=lambda x: x[1][field], reverse=reverse)[:ranking_limit])
                 ]
             
+            # 主动度榜单：同一好友按「人」合并 QQ/微信 消息后再算占比；默认只统计双方合计 >150 条
+            ratio_pool_limit = max(ranking_limit, 100)
+            person_friends = {
+                name: stats for name, stats in friend_stats.items()
+                if not _is_non_person_friend(name, stats.get('identifiers'))
+            }
+
+            def ratio_row(name, stats):
+                return {
+                    'friend_name': name,
+                    'sent_ratio': stats['sent_ratio'],
+                    'received_ratio': stats['received_ratio'],
+                    'sent_count': stats['sent_count'],
+                    'received_count': stats['received_count'],
+                    'message_count': stats['message_count'],
+                    'user_id': stats.get('user_id'),
+                    'avatar': stats.get('avatar', ''),
+                    'platforms': stats.get('platforms', ''),
+                }
+
+            high_send_ratio = [
+                ratio_row(name, stats)
+                for name, stats in sorted(person_friends.items(),
+                                          key=lambda kv: (kv[1]['sent_ratio'], kv[1]['message_count']),
+                                          reverse=True)
+                if stats['message_count'] > 150
+            ][:ratio_pool_limit]
+            high_receive_ratio = [
+                ratio_row(name, stats)
+                for name, stats in sorted(person_friends.items(),
+                                          key=lambda kv: (kv[1]['received_ratio'], kv[1]['message_count']),
+                                          reverse=True)
+                if stats['message_count'] > 150
+            ][:ratio_pool_limit]
+            low_send_ratio = [
+                ratio_row(name, stats)
+                for name, stats in sorted(person_friends.items(),
+                                          key=lambda kv: (kv[1]['sent_ratio'], kv[1]['message_count']))
+            ][:ratio_pool_limit]
+
             return {
                 'rankings': rankings,
                 'total_friends': len(friend_stats),
                 'by_sent': rank_by('sent_count'),
                 'by_received': rank_by('received_count'),
                 'by_words': rank_by('word_count'),
-                'high_send_ratio': [
-                    {'friend_name': name, 'sent_ratio': stats['sent_ratio'], 'sent_count': stats['sent_count'], 'received_count': stats['received_count'], 'user_id': stats.get('user_id'), 'avatar': stats.get('avatar', '')}
-                    for name, stats in sorted(friend_stats.items(), key=lambda x: x[1]['sent_ratio'], reverse=True)
-                    if stats['message_count'] > 150
-                ][:max(ranking_limit, 100)],
-                'low_send_ratio': [
-                    {'friend_name': name, 'sent_ratio': stats['sent_ratio'], 'sent_count': stats['sent_count'], 'received_count': stats['received_count'], 'user_id': stats.get('user_id'), 'avatar': stats.get('avatar', '')}
-                    for name, stats in sorted(friend_stats.items(), key=lambda x: x[1]['sent_ratio'])[:ranking_limit]
-                ],
+                'high_send_ratio': high_send_ratio,
+                'high_receive_ratio': high_receive_ratio,
+                'low_send_ratio': low_send_ratio,
                 'group_rankings': [
                     {'rank': i + 1, 'group_name': name, **stats}
                     for i, (name, stats) in enumerate(sorted(group_stats.items(), key=lambda x: x[1]['message_count'], reverse=True)[:ranking_limit])

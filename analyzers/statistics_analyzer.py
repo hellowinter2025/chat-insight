@@ -10,6 +10,7 @@ import time
 
 from core.config import config
 from core.database import db_manager
+from utils.person_identity import load_person_identity
 
 _KEYWORD_CACHE = {}
 
@@ -258,27 +259,57 @@ class ChatStatisticsAnalyzer:
             params.append(end_date)
         
         self_in, self_args = self._self_in_clause('cm.sender_id')
-        user_map = {
-            r[0]: (r[1], r[2])
-            for r in cursor.execute('SELECT id, real_name, platform FROM users').fetchall()
-        }
-        # 一次聚合按 user_id 分组，Python 端排序生成三种榜单
+        # 同一人的 QQ / 微信账号合并为同一个人后再排行
+        identity = load_person_identity(conn)
+        display = identity.display_by_uid
+        # 一次聚合按 user_id 分组，Python 端按人合并后排序生成三种榜单
         cursor.execute(f'''
             SELECT
                 cm.user_id,
                 COUNT(*) AS total_messages,
                 SUM(CASE WHEN {self_in} THEN 1 ELSE 0 END) AS sent_messages,
-                COUNT(DISTINCT substr(cm.timestamp, 1, 10)) AS active_days,
-                AVG(LENGTH(cm.message)) AS avg_message_length
+                AVG(LENGTH(cm.message)) AS avg_message_length,
+                MAX(cm.platform) AS platform
             FROM chat_messages cm
             WHERE 1=1 {time_condition}
             GROUP BY cm.user_id
         ''', self_args + params)
-        stats_rows = []
-        for uid, total, sent, days, avg_len in cursor.fetchall():
-            name, platform = user_map.get(uid, ('未知', 'unknown'))
+        merged = {}
+        for uid, total, sent, avg_len, platform in cursor.fetchall():
+            name = display.get(uid) or '未知'
+            item = merged.get(name)
+            if item is None:
+                item = merged[name] = {'uids': [], 'total': 0, 'sent': 0, 'avg_sum': 0.0, 'platforms': set()}
+            total = total or 0
             sent = sent or 0
-            stats_rows.append((name, platform, total, sent, max(0, total - sent), days or 0, avg_len or 0))
+            item['uids'].append(uid)
+            item['total'] += total
+            item['sent'] += sent
+            item['avg_sum'] += (avg_len or 0) * total
+            if platform:
+                item['platforms'].add(platform)
+
+        days_cache = {}
+
+        def person_days(name, uids):
+            if name in days_cache:
+                return days_cache[name]
+            marks = ','.join('?' * len(uids))
+            sql = (f'SELECT COUNT(DISTINCT substr(cm.timestamp, 1, 10)) FROM chat_messages cm '
+                   f'WHERE cm.user_id IN ({marks}) {time_condition}')
+            val = cursor.execute(sql, list(uids) + list(params)).fetchone()[0] or 0
+            days_cache[name] = val
+            return val
+
+        stats_rows = []
+        for name, item in merged.items():
+            total = item['total']
+            sent = item['sent']
+            avg_len = (item['avg_sum'] / total) if total else 0
+            stats_rows.append((
+                name, '+'.join(sorted(item['platforms'])), total, sent,
+                max(0, total - sent), person_days(name, item['uids']), avg_len,
+            ))
 
         total_top = sorted(stats_rows, key=lambda r: r[2], reverse=True)[:limit]
         total_ranking = [
@@ -482,12 +513,14 @@ class ChatStatisticsAnalyzer:
             time_condition += " AND cm.timestamp <= ?"
             params.append(end_date)
         
-        # 获取每个人的发送和接收消息数
+        # 获取每个人的发送和接收消息数（按 user_id 聚合后按「人」合并跨平台账号）
         self_in, self_args = self._self_in_clause('cm.sender_id')
+        identity = load_person_identity(conn)
+        display = identity.display_by_uid
         cursor.execute(f'''
             SELECT
-                u.real_name,
-                u.platform,
+                cm.user_id,
+                MAX(u.platform) as platform,
                 SUM(CASE WHEN {self_in} THEN 1 ELSE 0 END) as sent_count,
                 SUM(CASE WHEN {self_in} THEN 0 ELSE 1 END) as received_count
             FROM chat_messages cm
@@ -496,17 +529,28 @@ class ChatStatisticsAnalyzer:
             GROUP BY cm.user_id
         ''', self_args + self_args + params)
 
-        results = [r for r in cursor.fetchall() if r[2] and r[3]]
+        merged = {}
+        for uid, platform, sent, received in cursor.fetchall():
+            name = display.get(uid) or '未知'
+            item = merged.get(name)
+            if item is None:
+                item = merged[name] = {'platforms': set(), 'sent': 0, 'received': 0}
+            item['sent'] += sent or 0
+            item['received'] += received or 0
+            if platform:
+                item['platforms'].add(platform)
         conn.close()
-        
+
         # 计算比例
         ratios = []
-        for row in results:
-            name, platform, sent, received = row
+        for name, item in merged.items():
+            sent, received = item['sent'], item['received']
+            if not (sent and received):
+                continue
             ratio = sent / received if received > 0 else float('inf')
             ratios.append({
                 'real_name': name,
-                'platform': platform,
+                'platform': '+'.join(sorted(item['platforms'])),
                 'sent_count': sent,
                 'received_count': received,
                 'ratio': round(ratio, 2)

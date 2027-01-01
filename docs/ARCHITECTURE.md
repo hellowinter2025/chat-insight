@@ -198,7 +198,8 @@ ChatInsight/
 │   ├── text_clean.py           # 词云文本清洗与确定性抽样（主进程/分词子进程共用）
 │   ├── keyword_worker.py       # jieba 分词子进程 Worker（清洗 + 分词分片）
 │   ├── report_accumulators.py  # 基础统计/时间分布可合并累加器（读取子进程与分析阶段共用）
-│   └── message_scan.py         # 消息并行扫描（主键分区两阶段 + 常驻进程池，口径判定唯一实现）
+│   ├── message_scan.py         # 消息并行扫描（主键分区两阶段 + 常驻进程池，口径判定唯一实现）
+│   └── person_identity.py      # 同一人跨平台（QQ + 微信）账号归并：展示名与展示 uid 映射
 ├── web/
 │   ├── app.py                  # Flask 应用、页面路由、全部 REST API
 │   └── ai_routes.py            # AI 配置/测试/模板/状态蓝图
@@ -480,6 +481,14 @@ flowchart LR
   6. 并发执行剩余分析（66–92%）：社交关系（好友排行、月度挚友、回复比、平均回复时长、连续聊天天数、最长连发等）、深度统计（含词云清洗/分词，按分片上报子进度）；完成进度按剩余任务耗时权重加权，进度百分比单调递增；
   7. `_aggregate_results` 汇总为报告 JSON，写入 `reports` 表，`complete(task_id, report_id)`（92–100%）。
 - **进度语义**：`ProgressTracker.update` 保证百分比只增不减（取 `max(当前, 新值)` 并钳制在 0–100），任务进入 `completed/failed/cancelled` 终态后拒绝任何后续覆盖，前端不会出现进度倒退或“完成后又回到处理中”。
+- **同一人跨平台归并**（`utils/person_identity.py`）：同一个人可能同时有 QQ 与微信两条 `users` 记录，报告里按「人」而不是按账号统计。归并规则：
+  - 以规范化（去首尾空白、压缩连续空白、转小写）的 `real_name` 与 `nickname` 作为身份 token，用并查集把共享任一 token 的账号合并为一组（例：微信实名「顾浚籍」与 QQ 实名/昵称「顾浚籍」合并）；
+  - 群聊账号（`real_name` 以「群聊」开头）不参与归并；纯数字且长度 ≥ 5 的 token（QQ 号之类）不算身份；`identifier` 不作 token；
+  - 单字昵称仅在整张 `users` 表中存在同字符串实名时才参与（用于「仲周文硕」这类微信实名 + 单字昵称的情况）；
+  - 组内展示名优先选「不是组内任何账号昵称的实名」→ 任意实名 → 昵称 → `identifier` → `用户{uid}`；
+  - 个人报告读取阶段用它替换每人的展示名，因此好友排行、占比榜单、月度挚友、深度统计时间线都按同一人聚合；合并后好友的头像与 `user_id` 取组内消息最多的账号；平台标签合并展示为 `QQ + 微信`；
+  - 与本人自己的 QQ / 微信号相关的小号也按同一规则合并（例如「小号」组）。
+- **占比榜单口径**：`social_analysis` 含 `high_send_ratio`（我最主动：我方发送占比最高）与 `high_receive_ratio`（他最主动：对方发送占比最高），仅一对一私聊，默认只统计双方合计 > 150 条的好友，候选池最多 100 人；`low_send_ratio`（我最被动）同理；非真人系统联系人（文件传输、微信团队、服务通知、订阅号、QQ 邮箱提醒、群助手等）会被排除。
 - **兼容**：旧的 `_load_messages` + `_apply_group_scope` 仍保留（供旧调用/脚本使用），其口径与新路径一致。
 - **数据模型**：`reports/models.py`（`BasicStats`、`TimeDistribution`、`FriendRanking`、`SocialRelations`、`AIAnalysis`、`ReportMetadata`、`PersonalReport`、`DuoReport`、`ReportType`、`ReportStatus` 及转换器）。
 
@@ -493,6 +502,9 @@ flowchart LR
 - `generate_comprehensive_report`
 
 `processors/statistics.py` 提供另一组轻量统计供 API 使用。两者都直接查询 SQLite（聚合下推 SQL，利用索引）。
+
+- `get_friend_rankings`（总/发送/接收）与 `get_response_ratio_rankings` 先按 `user_id` 聚合，再按 `utils/person_identity.py` 的展示名把同一人的 QQ + 微信账号合并为一条，平台字段为 `qq+wechat` 形式；合并组的活跃天数按组内全部 `user_id` 重新 `COUNT(DISTINCT 日期)` 计算。
+- 首页高频联系人接口 `GET /api/stats/ranking` 同样按展示名合并联系人（平台字段返回 `platforms` 数组，`primary_platform` 为消息最多的平台）；群聊账号按 `('g', uid)` 独立成行不跨平台合并，未知用户不合并。
 
 ### 9.3 双人关系报告（`DuoReportGenerator`）
 
@@ -637,7 +649,7 @@ flowchart LR
 | 方法 | 路径 | 说明 |
 |---|---|---|
 | GET | `/api/stats/basic` | 基础统计 |
-| GET | `/api/stats/ranking` | 好友排行榜 |
+| GET | `/api/stats/ranking` | 好友排行榜（同一人 QQ/微信按展示名合并，`platforms` 返回平台列表；群聊账号独立成行） |
 | GET | `/api/stats/type-distribution` | 消息类型分布 |
 | GET | `/api/stats/platform-distribution` | 平台分布 |
 | GET | `/api/stats/hourly-pattern` | 24 小时活跃 |

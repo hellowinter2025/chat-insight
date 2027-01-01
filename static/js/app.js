@@ -176,9 +176,11 @@
             tbody.innerHTML = ranking.length ? ranking.map((item) => {
                 const cls = item.rank === 1 ? 'r1' : item.rank === 2 ? 'r2' : item.rank === 3 ? 'r3' : '';
                 const width = Math.max(3, Math.round(item.message_count / maxCount * 100));
+                const plats = String(item.platforms || item.primary_platform || '').split('+').filter(Boolean);
+                const badges = (plats.length ? plats : ['unknown']).map(p => platformBadge(p)).join('');
                 return `<tr>
                     <td><span class="rank-medal ${cls}">${item.rank}</span></td>
-                    <td><div class="fw-semibold">${escapeHtml(item.real_name)}</div><div class="mt-1">${platformBadge(item.primary_platform)}</div></td>
+                    <td><div class="fw-semibold">${escapeHtml(item.real_name)}</div><div class="mt-1 d-flex flex-wrap gap-1">${badges}</div></td>
                     <td><div class="fw-bold">${fmt(item.message_count)}</div><div class="bar-meter"><span style="width:${width}%"></span></div></td>
                     <td class="text-muted">${fmt(item.active_days)} 天</td>
                     <td><span class="badge badge-soft-primary">${fmt(item.avg_messages_per_day)}</span></td>

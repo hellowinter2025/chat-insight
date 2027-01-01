@@ -468,6 +468,7 @@ body.sidebar-collapsed .btn-sidebar-collapse i { transform: rotate(180deg); }
 .word-token.tone-0 { color: #6366f1; } .word-token.tone-1 { color: #0891b2; } .word-token.tone-2 { color: #059669; }
 .word-token.tone-3 { color: #ea580c; } .word-token.tone-4 { color: #db2777; } .word-token.tone-5 { color: #7c3aed; }
 .rank-board-grid { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 16px; }
+.rank-board-grid > .rank-board-card:last-child:nth-child(odd) { grid-column: 1 / -1; }
 .rank-board-row.top { border-color: var(--primary-border); }
 .rank-board-row > strong { color: #4f46e5; white-space: nowrap; font-size: 14px; }
 .empty-mini { padding: 20px; text-align: center; color: var(--muted); border: 1px dashed var(--border-strong); border-radius: 12px; font-size: 13px; }

@@ -5,8 +5,8 @@
     <meta name="viewport" content="width=device-width, initial-scale=1.0">
     <title>查看报告 - Chat Insight</title>
     <meta name="theme-color" content="#0d8fe0">
-    <link rel="icon" type="image/svg+xml" href="{{ url_for('static', filename='images/app-icon.svg') }}?v=20270101mg5">
-    <link rel="alternate icon" type="image/x-icon" href="{{ url_for('static', filename='images/favicon.ico') }}?v=20270101mg5">
+    <link rel="icon" type="image/svg+xml" href="{{ url_for('static', filename='images/app-icon.svg') }}?v=20270101mg6">
+    <link rel="alternate icon" type="image/x-icon" href="{{ url_for('static', filename='images/favicon.ico') }}?v=20270101mg6">
     <link rel="apple-touch-icon" sizes="180x180" href="{{ url_for('static', filename='images/apple-touch-icon.png') }}">
     <script>
         (function () {
@@ -19,13 +19,13 @@
     </script>
     <link rel="stylesheet" href="{{ url_for('static', filename='vendor/bootstrap.min.css') }}">
     <link rel="stylesheet" href="{{ url_for('static', filename='vendor/bootstrap-icons/bootstrap-icons.min.css') }}">
-    <link rel="stylesheet" href="{{ url_for('static', filename='css/custom.css') }}?v=20270101int4">
+    <link rel="stylesheet" href="{{ url_for('static', filename='css/custom.css') }}?v=20270101int5">
 </head>
 <body class="report-standalone-page{% if embedded %} embedded-report{% endif %}" data-page="report-view">
     <header class="report-standalone-header">
         <div class="report-brand-head">
             <a href="/" title="返回 Chat Insight 首页" class="report-brand-logo-link">
-                <img src="{{ url_for('static', filename='images/app-icon.svg') }}?v=20270101mg5" alt="Chat Insight 图标" class="report-brand-logo">
+                <img src="{{ url_for('static', filename='images/app-icon.svg') }}?v=20270101mg6" alt="Chat Insight 图标" class="report-brand-logo">
             </a>
             <div>
                 <div class="report-kicker" style="color:#4f46e5;font-weight:700;letter-spacing:.14em">CHAT INSIGHT REPORT</div>
@@ -64,12 +64,12 @@
     </script>
     <script src="{{ url_for('static', filename='vendor/bootstrap.bundle.min.js') }}"></script>
     <script src="{{ url_for('static', filename='vendor/chart.umd.js') }}"></script>
-    <script src="{{ url_for('static', filename='js/app.js') }}?v=20270101int5"></script>
-    <script src="{{ url_for('static', filename='js/report_center.js') }}?v=20270101mg5"></script>
-    <script src="{{ url_for('static', filename='js/report_export_ext.js') }}?v=20270101mg5"></script>
-    <script src="{{ url_for('static', filename='js/report_group_export.js') }}?v=20270101mg5"></script>
-    <script src="{{ url_for('static', filename='js/report_export.js') }}?v=20270101mg5"></script>
-    {% if embedded %}<script src="{{ url_for('static', filename='js/desktop_render.js') }}?v=20270101mg5"></script>{% endif %}
+    <script src="{{ url_for('static', filename='js/app.js') }}?v=20270101int6"></script>
+    <script src="{{ url_for('static', filename='js/report_center.js') }}?v=20270101mg6"></script>
+    <script src="{{ url_for('static', filename='js/report_export_ext.js') }}?v=20270101mg6"></script>
+    <script src="{{ url_for('static', filename='js/report_group_export.js') }}?v=20270101mg6"></script>
+    <script src="{{ url_for('static', filename='js/report_export.js') }}?v=20270101mg6"></script>
+    {% if embedded %}<script src="{{ url_for('static', filename='js/desktop_render.js') }}?v=20270101mg6"></script>{% endif %}
     <script>
         let printScope, previousTheme;
         window.addEventListener('beforeprint', () => {

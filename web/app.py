@@ -30,6 +30,7 @@ from analyzers.group_report_generator import GroupReportGenerator
 from reports.generator import get_global_report_generator
 from reports.storage import get_global_report_storage
 from utils.progress_tracker import get_global_progress_tracker
+from utils.person_identity import load_person_identity
 from processors.chat_exporter import ChatJsonExporter
 from processors.database_admin import DatabaseAdmin
 from analyzers.keyword_utils import clean_report_wordclouds
@@ -576,27 +577,59 @@ def api_stats_ranking():
 
         def _build():
             with closing(db_connect()) as conn:
+                # 同一人跨平台账号（QQ+微信）先归并，再按「人」累计消息量与活跃天数
+                identity = load_person_identity(conn)
+                display = identity.display_by_uid
                 rows = conn.execute('''
-                    WITH agg AS (
-                        SELECT user_id, COUNT(*) AS cnt,
-                               COUNT(DISTINCT substr(timestamp, 1, 10)) AS days,
-                               MIN(platform) AS plat
-                        FROM chat_messages
-                        GROUP BY user_id
-                    )
-                    SELECT COALESCE(u.real_name, u.nickname, '未知') AS display_name,
-                           a.cnt, a.days, a.plat
-                    FROM agg a
-                    LEFT JOIN users u ON u.id = a.user_id
-                    ORDER BY a.cnt DESC
-                    LIMIT ?
-                ''', (limit,)).fetchall()
-            return [
-                {'rank': i + 1, 'real_name': r[0], 'message_count': r[1], 'active_days': r[2] or 0,
-                 'avg_messages_per_day': round(r[1] / (r[2] or 1), 2), 'primary_platform': r[3] or 'unknown'}
-                for i, r in enumerate(rows)
-            ]
-        return jsonify(cached_value(f'stats_ranking_{limit}', 120, _build))
+                    SELECT user_id, platform, COUNT(*) AS cnt,
+                           COUNT(DISTINCT substr(timestamp, 1, 10)) AS days
+                    FROM chat_messages
+                    GROUP BY user_id
+                ''').fetchall()
+                people = {}
+                for uid, platform, cnt, days in rows:
+                    known = uid in display
+                    name = display.get(uid) or '未知用户'
+                    # 群聊是会话不是“人”：同名群不跨平台合并；联系人按归并后的展示名合并
+                    if uid in identity.group_uids:
+                        key = ('g', uid)
+                    elif known:
+                        key = ('p', name)
+                    else:
+                        key = ('u', uid)
+                    person = people.get(key)
+                    if person is None:
+                        person = people[key] = {'name': name, 'uids': [], 'count': 0, 'platforms': {}, 'days_by_uid': {}}
+                    person['count'] += cnt or 0
+                    plat = platform or 'unknown'
+                    person['platforms'][plat] = person['platforms'].get(plat, 0) + (cnt or 0)
+                    person['uids'].append(uid)
+                    person['days_by_uid'][uid] = days or 0
+                ranked = sorted(people.items(), key=lambda kv: (-kv[1]['count'], str(kv[1]['name'])))[:limit]
+                result = []
+                for idx, (_key, person) in enumerate(ranked, 1):
+                    name = person['name']
+                    uids = person['uids']
+                    if len(uids) > 1:
+                        marks = ','.join('?' * len(uids))
+                        days = conn.execute(
+                            f'SELECT COUNT(DISTINCT substr(timestamp, 1, 10)) FROM chat_messages '
+                            f'WHERE user_id IN ({marks})', uids
+                        ).fetchone()[0] or 0
+                    else:
+                        days = person['days_by_uid'].get(uids[0], 0) or 0
+                    primary = max(person['platforms'].items(), key=lambda kv: (kv[1], kv[0]))[0]
+                    result.append({
+                        'rank': idx,
+                        'real_name': name,
+                        'message_count': person['count'],
+                        'active_days': days,
+                        'avg_messages_per_day': round(person['count'] / (days or 1), 2),
+                        'primary_platform': primary or 'unknown',
+                        'platforms': '+'.join(sorted(person['platforms'].keys())),
+                    })
+                return result
+        return jsonify(cached_value(f'stats_ranking_{limit}_v2', 120, _build))
     except Exception as exc:
         return jsonify({'error': str(exc)}), 500
 

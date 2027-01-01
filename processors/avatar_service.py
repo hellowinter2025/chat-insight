@@ -683,7 +683,7 @@ def normalize_report_avatars(report: Any) -> Any:
 
     social = data.get('social_analysis')
     if isinstance(social, dict):
-        for key in ('rankings', 'by_sent', 'by_received', 'by_words', 'high_send_ratio', 'low_send_ratio'):
+        for key in ('rankings', 'by_sent', 'by_received', 'by_words', 'high_send_ratio', 'high_receive_ratio', 'low_send_ratio'):
             patch_friend_list(social.get(key))
         g_list = social.get('group_rankings')
         if isinstance(g_list, list):

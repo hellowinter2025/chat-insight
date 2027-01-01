@@ -408,7 +408,7 @@ window.ReportExportExt = {
                 };
             }), { startRank: 1 });
 
-            pushPages('highRatio', '我最主动（发送占比）', '好友多维榜单', '双方私聊合计超过 150 条的好友中，我发送占比最高者', (social.high_send_ratio || []).filter(r => Number(r.sent_count || 0) + Number(r.received_count || 0) > 150).slice(0, limit).map(r => {
+            pushPages('highRatio', '我最主动（发送占比）', '好友多维榜单', '双方私聊合计超过 150 条的好友中，我发送占比最高者（同一人 QQ/微信已合并）', (social.high_send_ratio || []).filter(r => Number(r.sent_count || 0) + Number(r.received_count || 0) > 150).slice(0, limit).map(r => {
                 const uid = resolveUid(r.friend_name, r.user_id);
                 const pct = Number(r.sent_ratio || 0);
                 return {
@@ -419,12 +419,22 @@ window.ReportExportExt = {
                 };
             }), { startRank: 1 });
 
-            pushPages('lowRatio', '对方更主动（接收占比）', '好友多维榜单', '对方发给我占比更高的好友（原报告 low_send_ratio 维度）', (social.low_send_ratio || []).slice(0, limit).map(r => {
+            const receiveRatioSource = (social.high_receive_ratio && social.high_receive_ratio.length)
+                ? social.high_receive_ratio
+                : (social.low_send_ratio || []).map(r => ({
+                    ...r,
+                    received_ratio: r.received_ratio != null
+                        ? r.received_ratio
+                        : Math.round((100 - Number(r.sent_ratio || 0)) * 100) / 100
+                })).sort((a, b) => Number(b.received_ratio || 0) - Number(a.received_ratio || 0));
+            pushPages('highReceiveRatio', '他最主动（接收占比）', '好友多维榜单', '双方私聊合计超过 150 条的好友中，对方发送占比最高者（同一人 QQ/微信已合并）', receiveRatioSource.filter(r => Number(r.sent_count || 0) + Number(r.received_count || 0) > 150).slice(0, limit).map(r => {
                 const uid = resolveUid(r.friend_name, r.user_id);
+                const pct = r.received_ratio != null ? Number(r.received_ratio) : Math.round((100 - Number(r.sent_ratio || 0)) * 100) / 100;
                 return {
                     title: r.friend_name, userId: uid, avatar: resolveAvatar(r.friend_name, uid, r.avatar),
-                    value: `我发 ${Number(r.sent_ratio || 0)}%`,
-                    sub: `发 ${fmt(r.sent_count || 0)} · 收 ${fmt(r.received_count || 0)}`
+                    value: `${pct}%`,
+                    sub: `对方发 ${fmt(r.received_count || 0)} · 我发 ${fmt(r.sent_count || 0)}`,
+                    ratio: pct / 100
                 };
             }), { startRank: 1 });
 

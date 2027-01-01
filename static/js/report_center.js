@@ -1136,6 +1136,32 @@
                 valueText: `${item.sent_ratio || 0}%`
             };
         });
+        // 他最主动：优先用新字段 high_receive_ratio；旧报告退回 low_send_ratio 折算并按 >150 条过滤
+        const receiveSource = (social.high_receive_ratio && social.high_receive_ratio.length)
+            ? social.high_receive_ratio
+            : (social.low_send_ratio || []).map(item => ({
+                ...item,
+                received_ratio: item.received_ratio != null
+                    ? item.received_ratio
+                    : Math.round((100 - Number(item.sent_ratio || 0)) * 100) / 100
+            })).sort((a, b) => Number(b.received_ratio || 0) - Number(a.received_ratio || 0));
+        const highReceiveRatio = receiveSource.filter(item => {
+            const total = (item.sent_count != null || item.received_count != null)
+                ? Number(item.sent_count || 0) + Number(item.received_count || 0)
+                : Number(item.message_count || 0);
+            return total > 150;
+        }).slice(0, reportRankLimit).map(item => {
+            const meta = findRankingMeta(rankings, item.friend_name, item.user_id);
+            const receivedRatio = item.received_ratio != null
+                ? item.received_ratio
+                : Math.round((100 - Number(item.sent_ratio || 0)) * 100) / 100;
+            return {
+                ...meta, ...item,
+                avatar: item.avatar || meta.avatar || '',
+                user_id: item.user_id || meta.user_id || null,
+                valueText: `${receivedRatio}%`
+            };
+        });
         const groupRanking = (social.group_rankings || []).slice(0, reportRankLimit).map(item => ({
             ...item,
             title: item.group_name,
@@ -1144,13 +1170,14 @@
         }));
         return `
             <section class="report-section glass-section social-section">
-                <div class="section-title"><span class="section-icon">🏆</span><div><h4>好友排行</h4><p>按消息量、收发条数、字数和主动度分别统计</p>${scopeNote('除右下角「群聊热度」外，其余五张好友榜单均只统计一对一私聊（不含任何群聊消息）；「文字最多」是双方合计字数而非仅我发的字数。', 'mt-1 mb-0')}</div></div>
+                <div class="section-title"><span class="section-icon">🏆</span><div><h4>好友排行</h4><p>按消息量、收发条数、字数和主动度分别统计</p>${scopeNote('除右下角「群聊热度」外，其余六张好友榜单均只统计一对一私聊（不含任何群聊消息）；「文字最多」是双方合计字数而非仅我发的字数。同一人的 QQ / 微信账号已按实名与昵称合并计算，不再按平台拆成两条。', 'mt-1 mb-0')}</div></div>
                 <div class="rank-board-grid">
-                    ${renderRankBoard('互动最多', '按私聊总消息数排序', activeRanking, '仅一对一私聊 · 数值=我发+对方合计条数')}
-                    ${renderRankBoard('我发送最多', '我主动发出的消息最多', sentRanking, '仅一对一私聊 · 数值=仅我发出的私聊条数')}
-                    ${renderRankBoard('我接收最多', '对方发给我的消息最多', receivedRanking, '仅一对一私聊 · 数值=对方发来的私聊条数')}
-                    ${renderRankBoard('文字最多', '双方合计聊天字数最高', wordRanking, '仅一对一私聊 · 数值=我发+对方文本/回复/转发字符（含标点），非仅我发')}
-                    ${renderRankBoard('我最主动', '发送占比最高', highRatio, '仅一对一私聊 · 我发条数÷双方总条数，默认仅统计双方合计超过 150 条的好友（小样本不计入）')}
+                    ${renderRankBoard('互动最多', '按私聊总消息数排序', activeRanking, '仅一对一私聊 · 数值=我发+对方合计条数（同一人 QQ/微信已合并）')}
+                    ${renderRankBoard('我发送最多', '我主动发出的消息最多', sentRanking, '仅一对一私聊 · 数值=仅我发出的私聊条数（同一人 QQ/微信已合并）')}
+                    ${renderRankBoard('我接收最多', '对方发给我的消息最多', receivedRanking, '仅一对一私聊 · 数值=对方发来的私聊条数（同一人 QQ/微信已合并）')}
+                    ${renderRankBoard('文字最多', '双方合计聊天字数最高', wordRanking, '仅一对一私聊 · 数值=我发+对方文本/回复/转发字符（含标点），非仅我发（同一人 QQ/微信已合并）')}
+                    ${renderRankBoard('我最主动', '发送占比最高', highRatio, '仅一对一私聊 · 我发条数÷双方总条数，默认仅统计双方合计超过 150 条的好友（小样本不计入）；同一人 QQ/微信已合并')}
+                    ${renderRankBoard('他最主动', '对方发送占比最高', highReceiveRatio, '仅一对一私聊 · 对方发条数÷双方总条数，默认仅统计双方合计超过 150 条的好友（小样本不计入）；同一人 QQ/微信已合并')}
                     ${renderGroupRankBoard('群聊热度', '主口径计入的群消息量排行', groupRanking, '按主口径计入的群消息（全部群我发的+≤80人小群他人，不含大群他人）；下方字数为这部分合计字数')}
                 </div>
             </section>
@@ -1487,7 +1514,9 @@
 
     function renderFriendCell(item) {
         const name = item.friend_name || item.name || '未知';
-        return `<div class="report-friend-cell">${renderAvatar(item.avatar, name, item.user_id)}<div style="min-width:0;"><strong>${escapeHtml(name)}</strong><small>${escapeHtml(item.platforms || item.platform || '')}</small></div></div>`;
+        const plat = String(item.platforms || item.platform || '').split('+').filter(Boolean)
+            .map(p => p === 'wechat' ? '微信' : p === 'qq' ? 'QQ' : p).join(' + ');
+        return `<div class="report-friend-cell">${renderAvatar(item.avatar, name, item.user_id)}<div style="min-width:0;"><strong>${escapeHtml(name)}</strong><small>${escapeHtml(plat)}</small></div></div>`;
     }
 
     function renderAvatar(url, name, userId, sizeClass = '') {
