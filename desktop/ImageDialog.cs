@@ -10,6 +10,7 @@ public partial class MainWindow
 {
     async Task ImageOptions()
     {
+        const double PreviewScale = 0.5;
         var catalog = await Catalog();
         bool group = catalog["group"]!.GetValue<bool>();
         string[] modes = group ? ["pages","poster","blocks","long"] : ["nine","full","sheet","blocks","long"];
@@ -31,9 +32,10 @@ public partial class MainWindow
         var items = Selector("图片清单", true);
         items.DisplayMemberPath = "Name";
         items.MaxHeight = 250;
+        items.MinHeight = 220;
         var count = Hint("");
-        var preview = new Image { Height = 262, Stretch = Stretch.Uniform };
-        var caption = Hint("点选一张卡片，然后点击预览。");
+        var preview = new Image { Height = 300, Stretch = Stretch.Uniform, HorizontalAlignment = HorizontalAlignment.Center };
+        var caption = Hint("正在生成预览…");
         var status = Hint("");
         var path = Field("图片保存目录",Path.Combine(api.DataFolder,"导出图片"));
         var settings = Stack(Hint("图片主题和隐私"), Row(theme, privacy), Row(ratio, names), Hint("封面标题（可选）"), title, Hint("落款（可选）"), signature);
@@ -50,15 +52,78 @@ public partial class MainWindow
             new[] {1.0,1.5,2.0}[scale.SelectedIndex], new[] {"mask","initial","real"}[privacy.SelectedIndex],
             names.SelectedIndex == 0 ? "nickname" : "real_name",title.Text,signature.Text);
         Picture? current = null;
+        static string PreviewKey(Picture p, StyleOptions o) =>
+            $"{p.Id}|{p.Kind}|{o.mode}|{o.theme}|{o.ratio}|{o.privacy}|{o.nameMode}|{o.title}|{o.signature}|{o.scale:0.##}";
+        var renderGate = new SemaphoreSlim(1, 1);
+        bool dialogOpen = false, processing = false;
+        int previewSeq = 0;
+        bool previewRunning = false, previewQueued = false;
+        string previewDoneKey = "";
+        void ShowPlaceholder()
+        {
+            preview.Source = null;
+            previewDoneKey = "";
+            caption.Text = "正在生成预览…";
+        }
+        async void SchedulePreview(int delay = 260)
+        {
+            if (!dialogOpen || processing) return;
+            int seq = ++previewSeq;
+            if (delay > 0) await Task.Delay(delay);
+            if (seq != previewSeq || !dialogOpen || processing) return;
+            await RefreshPreview(seq);
+        }
+        async Task RefreshPreview(int seq)
+        {
+            var pic = current;
+            if (pic == null) return;
+            var full = SettingsForImage();
+            var key = PreviewKey(pic, full);
+            if (key == previewDoneKey && preview.Source != null) return;
+            if (previewRunning) { previewQueued = true; return; }
+            previewRunning = true;
+            previewQueued = false;
+            try
+            {
+                await renderGate.WaitAsync();
+                try
+                {
+                    if (seq != previewSeq || !dialogOpen || processing) { previewQueued = true; return; }
+                    caption.Text = $"{pic.Name}　正在更新预览…";
+                    // 预览统一用 0.5× PNG 绘制，尺寸换算回选定清晰度显示，切换设置时几乎即时。
+                    var bytes = await Render(pic, full with { format = "png", scale = PreviewScale });
+                    if (!dialogOpen) return;
+                    var image = Bitmap(bytes);
+                    preview.Source = image;
+                    double factor = full.scale / PreviewScale;
+                    caption.Text = $"{pic.Name}　预览 {image.PixelWidth} × {image.PixelHeight}　导出约 {Math.Round(image.PixelWidth * factor):0} × {Math.Round(image.PixelHeight * factor):0}";
+                    previewDoneKey = key;
+                }
+                finally { renderGate.Release(); }
+            }
+            catch (Exception ex)
+            {
+                if (dialogOpen) caption.Text = "预览失败：" + ex.Message;
+            }
+            finally
+            {
+                previewRunning = false;
+                if (previewQueued && dialogOpen && !processing) { previewQueued = false; SchedulePreview(0); }
+            }
+        }
         items.PreviewMouseDown += (_, e) =>
         {
-            if (e.OriginalSource is DependencyObject src && ItemsControl.ContainerFromElement(items,src) is ListBoxItem row)
-                current = row.DataContext as Picture;
+            if (e.OriginalSource is DependencyObject src && ItemsControl.ContainerFromElement(items,src) is ListBoxItem row && row.DataContext is Picture p)
+            {
+                current = p;
+                SchedulePreview();
+            }
         };
         items.SelectionChanged += (_, e) => {
             if (e.AddedItems.Count > 0) current = (Picture)e.AddedItems[e.AddedItems.Count-1]!;
             if (items.SelectedItems.Count == 0) current = null;
             count.Text = $"选中 {items.SelectedItems.Count}/{items.Items.Count}";
+            SchedulePreview();
         };
         void SelectWhere(Func<Picture,bool> test)
         {
@@ -75,7 +140,7 @@ public partial class MainWindow
         void Change()
         {
             current = null;
-            preview.Source = null;
+            ShowPlaceholder();
             var list = Pictures(catalog, Mode());
             items.ItemsSource = list;
             SelectWhere(x => x.Kind != "sub");
@@ -89,32 +154,51 @@ public partial class MainWindow
             if (group) foreach (UIElement element in settings.Children.Cast<UIElement>().Skip(2)) element.Visibility = Visibility.Collapsed;
             warning.Text = raw ? "按报告原样截图，含真实身份和原文。超长页面会自动缩小。"
                 : "隐藏昵称后仍可能含有群名、关键词和原文。分享前请检查预览。";
+            SchedulePreview(0);
         }
         mode.SelectionChanged += (_, _) => Change();
+        foreach (var combo in new[] { theme, privacy, names, ratio, format, scale })
+            combo.SelectionChanged += (_, _) => SchedulePreview();
+        title.TextChanged += (_, _) => SchedulePreview();
+        signature.TextChanged += (_, _) => SchedulePreview();
         Change();
         var body = Stack();
-        var window = Popup("导出报告图片", body, 980, 810);
-        bool processing = false;
-        window.Closing += (_, e) => e.Cancel = processing;
+        var window = Popup("导出报告图片", body, 1120, 830);
+        window.Loaded += (_, _) => { dialogOpen = true; SchedulePreview(0); };
+        window.Closing += (_, e) => { e.Cancel = processing; if (!e.Cancel) dialogOpen = false; };
         async Task Run(Func<Task> action)
         {
             if (processing) return;
             processing = true;
+            previewSeq++;
+            previewQueued = false;
             body.IsEnabled = false;
             status.Text = "正在生成图片…";
-            try { await action(); }
+            try
+            {
+                await renderGate.WaitAsync();
+                try { await action(); }
+                finally { renderGate.Release(); }
+            }
             catch (Exception ex) { status.Text = ex.Message; }
-            finally { body.IsEnabled = true; processing = false; }
+            finally
+            {
+                body.IsEnabled = true;
+                processing = false;
+                SchedulePreview(0);
+            }
         }
-        async Task Preview(bool copy)
+        async Task CopyCurrent()
         {
             var pic = current ?? throw new ArgumentException("请先选择一张图片。");
-            var data = await Render(pic, SettingsForImage());
+            var options = SettingsForImage();
+            var data = await Render(pic, options);
             var image = Bitmap(data);
             preview.Source = image;
-            caption.Text = $"{pic.Name}　{image.PixelWidth} × {image.PixelHeight}";
-            if (copy) Clipboard.SetImage(image);
-            status.Text = copy ? "已复制到剪贴板。" : "预览已更新。点击图片可放大。";
+            Clipboard.SetImage(image);
+            caption.Text = $"{pic.Name}　{image.PixelWidth} × {image.PixelHeight}　已复制导出尺寸图片";
+            previewDoneKey = PreviewKey(pic, options);
+            status.Text = "已复制到剪贴板。";
         }
         preview.MouseLeftButtonUp += (_, _) => {
             if (preview.Source == null) return;
@@ -136,12 +220,21 @@ public partial class MainWindow
         }
         var left = Stack(Text("图片设置",18,true), Row(mode,format),Row(scale),settings,warning,
             Text("保存目录",15,true),pick);
+        var listCol = Stack(sections, items);
+        var previewCol = Stack(Text("实时预览",15,true), caption, preview,
+            Row(LocalButton("复制当前项", () => _ = Run(CopyCurrent))));
+        var content = new Grid();
+        content.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(250) });
+        content.ColumnDefinitions.Add(new ColumnDefinition());
+        previewCol.Margin = new Thickness(16, 0, 0, 0);
+        Grid.SetColumn(previewCol, 1);
+        content.Children.Add(listCol);
+        content.Children.Add(previewCol);
         var right = Stack(Text("导出内容",18,true),
             Row(LocalButton("全选", items.SelectAll),LocalButton("清空", items.UnselectAll),water,count),
-            sections, items,Row(LocalButton("预览当前项", () => _ = Run(() => Preview(false))),
-            LocalButton("复制当前项", () => _ = Run(() => Preview(true)))), caption, preview);
+            content);
         var grid = new Grid();
-        grid.ColumnDefinitions.Add(new ColumnDefinition());
+        grid.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(400) });
         grid.ColumnDefinitions.Add(new ColumnDefinition());
         left.Margin = new(0,0,24,0);
         Grid.SetColumn(right,1);
