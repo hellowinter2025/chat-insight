@@ -537,14 +537,19 @@
 
     async function loadIntegrationStatus() {
         const host = $('#integration-status');
+        const brief = $('#integration-brief');
         const moectHint = $('#moect-config-hint');
         const qceHint = $('#qce-config-hint');
         if (!host && !moectHint && !qceHint) return;
+        const briefBadge = (name, ok) => ` <span class="badge ${ok ? 'badge-soft-success' : 'badge-soft-danger'}">${name} ${ok ? '已检测到' : '未找到'}</span>`;
         try {
             const data = await api('/api/integrations/status');
             state.integrations = data;
             const moect = data.platforms?.moect;
             const qce = data.platforms?.qce;
+            if (brief && moect && qce) {
+                brief.innerHTML = briefBadge('Moect', Boolean(moect.installed)) + briefBadge('QCE', Boolean(qce.installed));
+            }
             if (host && moect && qce) {
                 host.innerHTML = renderIntegrationCard(moect) + renderIntegrationCard(qce);
             }
@@ -560,8 +565,22 @@
                     : `<i class="bi bi-exclamation-circle text-warning me-1"></i>未检测到 QCE 安装目录（需包含 napimain.exe / launcher-user.bat），请先安装 <a href="${escapeAttr(qce.releases)}" target="_blank" rel="noopener">QQ Chat Exporter</a> 并点击「自动检测安装位置」。`;
             }
         } catch (error) {
+            if (brief) brief.innerHTML = ' <span class="badge badge-soft-danger">检测失败</span>';
             if (host) host.innerHTML = `<div class="alert alert-danger py-2 small mb-0">集成状态检测失败：${escapeHtml(error.message)}</div>`;
         }
+    }
+
+    function toggleIntegrationGuide(button) {
+        const guide = $('#integration-guide');
+        if (!guide) return;
+        const open = guide.hasAttribute('hidden');
+        guide.hidden = !open;
+        const label = button?.querySelector('span');
+        if (label) label.textContent = open ? '收起指引' : '展开指引';
+        const icon = button?.querySelector('i');
+        if (icon) icon.className = open ? 'bi bi-chevron-up me-1' : 'bi bi-chevron-down me-1';
+        if (button) button.setAttribute('aria-expanded', open ? 'true' : 'false');
+        if (open) loadIntegrationStatus();
     }
 
     async function runIntegrationDetect(platform) {
@@ -1353,6 +1372,7 @@
                     case 'save-user': await saveUser(el.dataset.userId); break;
                     case 'parse-qq-remark': await parseQQRemark(); break;
                     case 'save-paths': await savePaths(); break;
+                    case 'integration-guide-toggle': toggleIntegrationGuide(el); break;
                     case 'integration-detect': await runIntegrationDetect(el.dataset.platform || null); break;
                     case 'integration-test': await runIntegrationTest(el.dataset.platform); break;
                     case 'integration-prompt': await runIntegrationPrompt(el.dataset.platform || null); break;

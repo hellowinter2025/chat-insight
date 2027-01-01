@@ -213,12 +213,14 @@ public partial class MainWindow
             Status($"新增 {N(done, "total_messages"):N0} 条消息" + (errors > 0 ? $"，有 {errors} 项失败，请检查日志。" : "。"));
         }
         var toolInfo = Hint("正在检测 Moect 与 QQ Chat Exporter（QCE）的安装位置…");
+        var toolBrief = Hint("正在检测第三方工具…");
         async Task LoadTools()
         {
             var status = await api.Call("integrations/status");
             var tools = status["platforms"]!;
             toolData = tools;
             var lines = new List<string>();
+            var brief = new List<string>();
             foreach (var (id, title) in new[] { ("moect", "微信 · Moect"), ("qce", "QQ · QCE") })
             {
                 var item = tools[id]!;
@@ -231,11 +233,13 @@ public partial class MainWindow
                 lines.Add($"{title}：{(installed ? "已安装" : "未安装")}　{(where == "" ? "（未填写路径）" : where)}{(how == "" ? "" : $"　[{how}]")}");
                 if (item["issues"] is JsonArray problems)
                     foreach (var problem in problems) lines.Add($"　· {problem}");
+                brief.Add($"{(id == "moect" ? "Moect" : "QCE")}：{(installed ? "已检测到" : "未找到")}");
             }
             toolInfo.Text = string.Join("\n", lines);
+            toolBrief.Text = $"第三方导出工具 · {string.Join("　", brief)}（点击「展开指引」查看路径、下载与 Agent 配置提示词）";
             promptBox.Text = ToolPrompt(QQ() ? "qce" : "moect");
         }
-        var toolCard = Card(Text("第三方导出工具与配置", 17, true),
+        var toolsBody = Stack(
             Hint("Chat Insight 不含聊天记录读取或导出实现：微信使用 Moect（github.com/mofan6/Moect），QQ 使用 QQ Chat Exporter（QCE，github.com/shuakami/qq-chat-exporter），均为独立第三方开源工具，需自行下载安装；本项目只通过本机接口或导出文件与它们对接。"),
             toolInfo,
             Row(ActionButton("自动检测并填入配置", async () =>
@@ -258,6 +262,16 @@ public partial class MainWindow
             promptBox,
             copyHint,
             Hint("不会配置？点「复制 … 提示词」，把整段提示词粘贴给能执行本机命令的 AI Agent（WorkBuddy、Claude Code、Cursor 等），它会按你的实际路径完成检测、写配置与连通验证；下载请点上方对应的 Releases 按钮。使用顺序：安装 Moect / QCE → 自动检测并填入配置 → 在下方「连接本机工具」中测试连接并启动。"));
+        toolsBody.Visibility = Visibility.Collapsed;
+        Button guideToggle = null!;
+        guideToggle = ActionButton("展开指引", () =>
+        {
+            bool open = toolsBody.Visibility != Visibility.Visible;
+            toolsBody.Visibility = open ? Visibility.Visible : Visibility.Collapsed;
+            guideToggle.Content = open ? "收起指引" : "展开指引";
+            return Task.CompletedTask;
+        });
+        var toolCard = Card(Row(Text("第三方导出工具与配置", 17, true), guideToggle), toolBrief, toolsBody);
         Add(toolCard, Row(Text("数据来源"), platform),
             Card(Text("从文件夹导入", 17, true), Hint("选择包含聊天 JSON 的导出目录。重复消息会按来源标识跳过。"),
                  Browse(folder), Row(ActionButton("开始导入", () => Load(false), true, "正在导入…"), scan), batchArea),

@@ -20,16 +20,22 @@
 <section class="panel-card mb-4" id="integration-panel">
     <div class="panel-header align-items-start">
         <div>
-            <h2><span class="panel-title-icon violet"><i class="bi bi-puzzle"></i></span>第三方导出工具集成</h2>
-            <div class="text-muted small mt-1">Chat Insight 不含聊天记录读取 / 导出实现，需配合两个独立开源工具：微信使用 <strong>Moect</strong>，QQ 使用 <strong>QQ Chat Exporter（QCE）</strong>。下方自动检测本机安装位置，可一键填入配置并测试连通性；不会配置时，可复制卡片里的 <strong>Agent 配置提示词</strong> 发给能执行本机命令的 AI Agent，让它代为安装、写配置并验证。</div>
+            <h2><span class="panel-title-icon violet"><i class="bi bi-puzzle"></i></span>第三方导出工具集成<span id="integration-brief" class="integration-brief"></span></h2>
+            <div class="text-muted small mt-1">微信使用 Moect，QQ 使用 QQ Chat Exporter（QCE）。详细说明、下载与 Agent 配置提示词默认收起，需要时点击右侧「展开指引」。</div>
         </div>
         <div class="toolbar-row">
-            <button class="btn btn-sm btn-outline-secondary" data-action="integration-prompt"><i class="bi bi-robot me-1"></i>复制 Agent 提示词（全部）</button>
             <button class="btn btn-sm btn-outline-primary" data-action="integration-detect"><i class="bi bi-magic me-1"></i>自动检测并填入配置</button>
+            <button class="btn btn-sm btn-outline-secondary" data-action="integration-guide-toggle" aria-expanded="false" aria-controls="integration-guide"><i class="bi bi-chevron-down me-1"></i><span>展开指引</span></button>
         </div>
     </div>
-    <div id="integration-status" class="integration-grid">
-        <div class="text-muted small py-2"><span class="spinner-border spinner-border-sm me-2"></span>正在检测 Moect 与 QCE 安装位置…</div>
+    <div id="integration-guide" class="integration-guide" hidden>
+        <div class="text-muted small mb-2">Chat Insight 不含聊天记录读取 / 导出实现，需配合两个独立开源工具：微信使用 <strong>Moect</strong>，QQ 使用 <strong>QQ Chat Exporter（QCE）</strong>。下方自动检测本机安装位置，可一键填入配置并测试连通性；不会配置时，可复制卡片里的 <strong>Agent 配置提示词</strong> 发给能执行本机命令的 AI Agent，让它代为安装、写配置并验证。</div>
+        <div class="toolbar-row mb-3">
+            <button class="btn btn-sm btn-outline-secondary" data-action="integration-prompt"><i class="bi bi-robot me-1"></i>复制 Agent 提示词（全部）</button>
+        </div>
+        <div id="integration-status" class="integration-grid">
+            <div class="text-muted small py-2"><span class="spinner-border spinner-border-sm me-2"></span>正在检测 Moect 与 QCE 安装位置…</div>
+        </div>
     </div>
 </section>
 

@@ -36,9 +36,9 @@
 - 第三方工具的接口或导出格式可能随版本更新而变化；如遇不兼容请先参考对方文档，或在本项目提 Issue。
 - 完整对接细节见 [MOECT_INTEGRATION.md](MOECT_INTEGRATION.md) 与 [QCE_INTEGRATION.md](QCE_INTEGRATION.md)；全部第三方组件与许可清单见 [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md)。
 
-**桌面配置**　在“导入与同步”页的「第三方导出工具与配置」卡片中，可点「下载 Moect（Releases）/ 下载 QCE（Releases）」打开下载页，点「自动检测并填入配置」定位安装目录，点「复制 Moect / QCE 提示词」把含当前路径与 Releases 地址的提示词发给 AI Agent 代劳；也可在“设置”中手动核对路径后保存。随后在“连接本机工具”中测试连接。使用已有 JSON 时可以直接选文件夹导入。
+**桌面配置**　“导入与同步”页的「第三方导出工具与配置」卡片默认只显示一行安装状态，详细指引收起，点击「展开指引」后才展开：可点「下载 Moect（Releases）/ 下载 QCE（Releases）」打开下载页，点「自动检测并填入配置」定位安装目录，点「复制 Moect / QCE 提示词」把含当前路径与 Releases 地址的提示词发给 AI Agent 代劳；也可在“设置”中手动核对路径后保存。随后在“连接本机工具”中测试连接。使用已有 JSON 时可以直接选文件夹导入。
 
-**网页配置**　打开「数据同步与导入」页顶部的「第三方导出工具集成」卡片，点击**自动检测并填入配置**即可定位安装目录（支持环境变量、Windows 卸载注册表、Program Files / `%LOCALAPPDATA%` / 文档 / 桌面 / 下载等常见目录），随后可点「测试连接」确认。每张卡片都带 **Releases 下载** 链接与可展开的 **Agent 配置提示词**（「复制 Agent 提示词」一键复制，粘贴给能执行本机命令的 AI Agent 即可代为安装、写配置与验证连通）。
+**网页配置**　「数据同步与导入」页顶部的「第三方导出工具集成」卡片只显示标题与 Moect / QCE 两个状态徽标，详细指引默认收起；点击右侧「展开指引」后才会显示说明、**自动检测并填入配置**（支持环境变量、Windows 卸载注册表、Program Files / `%LOCALAPPDATA%` / 文档 / 桌面 / 下载等常见目录）、每张卡片的 **Releases 下载** 链接与可展开的 **Agent 配置提示词**（「复制 Agent 提示词」一键复制，粘贴给能执行本机命令的 AI Agent 即可代为安装、写配置与验证连通）。
 
 ---
 
@@ -87,6 +87,8 @@ python main.py
 
 访问 <http://127.0.0.1:5000>。也可以直接运行 `start.bat`（Windows）或 `start.sh`（Linux / macOS）。
 
+**单实例**　桌面端与网页服务都做了排他保护：重复双击 `start.bat` / `start-desktop.bat` 只会把已打开的桌面窗口恢复并前置，不会出现第二个窗口或第二套后台服务；重复运行 `python main.py`（或 `start-web.bat`）会探测到同端口已有 Chat Insight 实例，直接打开已有页面后退出，不再启动第二个 Flask 进程。
+
 ### 3. 配置
 
 复制示例配置并按需修改（`config.json` 已被 `.gitignore` 忽略，不会提交）；也可以启动后在页面里配置，或直接点击自动检测自动填写：
@@ -119,7 +121,7 @@ AI 点评的 API Key 在页面「配置管理 → AI 深度分析配置」中填
 
 ## 使用指引
 
-0. **准备第三方工具**：安装 Moect（微信）和/或 QQ Chat Exporter（QQ）。在「数据同步与导入」页顶部查看「第三方导出工具集成」卡片，点「自动检测并填入配置」→「测试连接」。
+0. **准备第三方工具**：安装 Moect（微信）和/或 QQ Chat Exporter（QQ）。在「数据同步与导入」页顶部查看「第三方导出工具集成」卡片的状态徽标，需要配置时点「展开指引」→「自动检测并填入配置」→「测试连接」。
 1. **导入数据**：打开「数据同步与导入」页
    - 微信：推荐「Moect 直连」增量同步；也可填写 Moect 批量导出目录导入（见 [MOECT_INTEGRATION.md](MOECT_INTEGRATION.md)）
    - QQ：使用「QCE 直连」同步本机缓存（见 [QCE_INTEGRATION.md](QCE_INTEGRATION.md)），或在「本地导出文件夹导入」中填写 QCE 导出目录

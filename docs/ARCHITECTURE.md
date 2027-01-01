@@ -136,13 +136,13 @@ sequenceDiagram
 
 ```text
 ChatInsight/
-├── desktop/                    # WPF 原生窗口、页面及 HTTP 客户端
+├── desktop/                    # WPF 原生窗口、页面及 HTTP 客户端（App.xaml.cs 负责单实例互斥）
 ├── desktop_server.py           # 本机随机端口与会话请求头
 ├── cli.py                      # 命令行入口
 ├── tests/                      # 离线回归与浏览器、桌面测试
 ├── main.py                     # 单进程入口：加载配置 → 初始化数据库/预热 → 启动 Flask
 ├── requirements.txt            # Python 依赖
-├── start.bat / start.sh / start_system.bat  # 一键启动脚本
+├── start.bat / start-web.bat / start.sh / start_system.bat  # 一键启动脚本
 ├── README.md                   # 项目说明（公开仓库首页）
 ├── docs/ARCHITECTURE.md        # 本文件：系统架构
 ├── MOECT_INTEGRATION.md        # 微信 Moect 接入说明
@@ -227,6 +227,8 @@ ChatInsight/
      - 5 秒后：`backfill_user_avatar_urls()` + `prewarm_avatar_cache(workers=8)`；
      - 3 秒后：`warmup_keyword_pool()` 预热 jieba 分词进程池。
 4. `app.run(host, port, debug, threaded=True)` 启动 Flask 开发服务器（默认 `127.0.0.1:5000`）。
+
+**单实例约束**　网页版启动前先以 `logs/chatinsight_<port>.lock`（写入持有者 PID）获取排他锁，并检查端口：若已有存活的 Chat Insight 实例占用同一端口则直接打开其页面并以 0 退出；若端口被其它程序占用则报错退出；旧版本实例（无锁文件）通过探测 `/api/integrations/status` 识别。桌面端由 `desktop/App.xaml.cs` 持有 `Local\ChatInsight.Desktop.SingleInstance` 命名互斥量，重复启动时唤醒并前置已有主窗口后退出，从而保证前台窗口与它的私有 `desktop_server.py` 桥接进程都只有一个；`--render` 无界面渲染进程不参与该互斥量，可按需并发。
 
 ### 5.2 运行时缓存与失效
 

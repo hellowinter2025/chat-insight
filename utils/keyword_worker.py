@@ -101,9 +101,22 @@ def tokenize_inline(items: Iterable[Any]):
 
 # ---------------------------------------------------------------------- 进程池 worker
 def kw_worker_init():
+    import os
+    import threading
+    import multiprocessing
     import jieba
     jieba.setLogLevel(60)  # 关闭词典加载日志，避免 8 个 worker 刷屏
     jieba.initialize()
+
+    # 主进程被强制结束时（任务管理器/崩溃），Windows 不会自动回收进程池子进程；
+    # worker 自己监视父进程，父进程消失后退出，避免残留大量常驻分词进程。
+    parent = multiprocessing.parent_process()
+    if parent is not None:
+        def watch_parent():
+            while parent.is_alive():
+                threading.Event().wait(2)
+            os._exit(0)
+        threading.Thread(target=watch_parent, name='kw-parent-watch', daemon=True).start()
 
 
 def kw_worker_tokenize(items):

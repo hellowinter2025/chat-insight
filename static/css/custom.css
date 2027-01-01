@@ -951,6 +951,10 @@ body.sidebar-collapsed .brand-icon.brand-logo-link {
 .badge-soft-danger { background: rgba(239,68,68,.12); color: #dc2626; }
 [data-bs-theme="dark"] .badge-soft-danger { color: #f87171; }
 .panel-title-icon.violet { background: var(--primary-soft); color: var(--primary); }
+.integration-brief { display: inline-flex; align-items: center; gap: 6px; margin-left: 10px; }
+.integration-brief .badge { font-size: 11px; font-weight: 600; padding: .32em .58em; }
+.integration-guide { border-top: 1px dashed var(--border); margin-top: 4px; padding-top: 12px; }
+.integration-guide[hidden] { display: none !important; }
 .integration-grid { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 14px; }
 @media (max-width: 992px) { .integration-grid { grid-template-columns: 1fr; } }
 .integration-card { border: 1px solid var(--border); border-radius: 16px; background: var(--surface-2); padding: 16px 18px; display: flex; flex-direction: column; gap: 10px; min-width: 0; }
