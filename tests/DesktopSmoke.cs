@@ -88,20 +88,6 @@ public partial class MainWindow
                     sources.SelectedIndex = 0;
                     if (FindByName<ComboBox>(Body, "同步范围").Items.Count != 4) throw new Exception("QQ scopes");
                 }
-                if (page == Page.Analysis)
-                {
-                    var graph = FindByName<ComboBox>(Body,"统计维度");
-                    for (int i=1; i<6; i++) { graph.SelectedIndex=i; await CheckReady(); }
-                    graph.SelectedIndex=0;
-                    await CheckReady();
-                    foreach (int i in new[] {1,0})
-                    {
-                        FindByName<ComboBox>(Body,"分词方式").SelectedIndex=i;
-                        Click(Body,"统计关键词");
-                        await CheckReady();
-                        if (!Feedback.Text.Contains("高频词")) throw new Exception("Missing keywords");
-                    }
-                }
                 if (page == Page.People)
                 {
                     FindByName<TextBox>(Body,"QQ 备注").Text="张三2025";

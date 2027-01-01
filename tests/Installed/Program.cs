@@ -108,10 +108,6 @@ try
     else
     {
         Locate("292");
-        Select("统计分析");
-        Press("统计关键词");
-        Locate("分词方式");
-        Console.WriteLine("Statistics OK");
         Select("历史报告");
         Press("查看报告");
         Locate("导出图片",ControlType.Button);

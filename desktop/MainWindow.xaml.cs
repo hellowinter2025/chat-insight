@@ -13,13 +13,13 @@ namespace ChatInsight;
 
 public partial class MainWindow : Window
 {
-    enum Page { Home, Import, Analysis, Reports, History, Export, People, Data, Logs, Settings }
+    enum Page { Home, Import, Reports, History, Export, People, Data, Logs, Settings }
     record Destination(string Name, string Icon)
     {
         public override string ToString() => Name;
     }
     static readonly Destination[] Pages = [
-        new("聊天概览", "\uE80F"), new("导入与同步", "\uE896"), new("统计分析", "\uE9D2"), new("生成报告", "\uE9F9"),
+        new("聊天概览", "\uE80F"), new("导入与同步", "\uE896"), new("生成报告", "\uE9F9"),
         new("历史报告", "\uE81C"), new("导出聊天记录", "\uEDE1"), new("联系人", "\uE716"),
         new("数据库", "\uE8F1"), new("运行日志", "\uE9D5"), new("设置", "\uE713")
     ];
@@ -139,7 +139,6 @@ public partial class MainWindow : Window
         {
             case Page.Home: await Overview(); break;
             case Page.Import: await Import(); break;
-            case Page.Analysis: await Analysis(); break;
             case Page.Reports: await Reports(); break;
             case Page.History: await History(); break;
             case Page.Export: await Export(); break;
