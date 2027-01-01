@@ -29,15 +29,50 @@
             return name.length > maxChars ? name.slice(0, maxChars - 1) + '…' : name;
         }
 
-        // 合并群报告的页脚/署名简称：主群名 + 等 N 群
-        function groupFootName(data, maxChars = 18) {
+        // 合并报告涉及的群聊名清单（按来源列表顺序，并列统计、不分主副）
+        function mergedGroupNames(data) {
+            const gi = data?.group_info || {};
+            const names = (gi.merged_groups || []).map(g => String(g?.name || '').trim()).filter(Boolean);
+            if (names.length) return names;
+            if (gi.is_merged) {
+                return String(gi.name || '').split(/\s*[+、]\s*/).map(s => s.trim()).filter(Boolean);
+            }
+            return [];
+        }
+
+        function mergedGroupCount(data) {
+            const gi = data?.group_info || {};
+            return (gi.merged_groups || []).length || Number(gi.merged_count || 0) || (gi.is_merged ? mergedGroupNames(data).length : 0);
+        }
+
+        // 9 图卡片头部简称：合并报告明确标注「合并 N 群」，单群取群名简称
+        function groupCardTag(data, maxChars = 6) {
+            if (data?.group_info?.is_merged) return `合并 ${mergedGroupCount(data)} 群`;
+            return shortGroupName(data, maxChars);
+        }
+
+        // 导出页脚/署名：合并报告并列列出全部群聊名，不加「等」；字号由调用方自适应
+        function groupFootName(data, maxChars = 9999) {
             const gi = data?.group_info || {};
             if (gi.is_merged) {
-                const n = (gi.merged_groups || []).length || Number(gi.merged_count || 0) || 2;
-                const lead = String((gi.merged_groups || [])[0]?.name || '').trim();
-                if (lead) return `${lead.length > maxChars ? lead.slice(0, maxChars - 1) + '…' : lead} 等 ${n} 群`;
+                const names = mergedGroupNames(data);
+                if (names.length) {
+                    const joined = names.join('、');
+                    return joined.length > maxChars ? `${joined.slice(0, Math.max(1, maxChars - 1))}…` : joined;
+                }
             }
             return shortGroupName(data, maxChars);
+        }
+
+        // 合并报告的展示名：完整并列列出所有群聊名（2 个用 A + B，其余用「、」连接），不加「等」、不分主副
+        function groupDisplayName(data) {
+            const gi = data?.group_info || {};
+            if (gi.is_merged) {
+                const names = mergedGroupNames(data);
+                if (names.length === 2) return `${names[0]} + ${names[1]}`;
+                if (names.length > 2) return names.join('、');
+            }
+            return String(gi.name || '群聊');
         }
 
         function isGroupData(data) {
@@ -159,7 +194,7 @@
                 const bs = data.basic_stats || {};
                 const ms = data.my_stats || {};
                 // 顶部胶囊与页码
-                pill(ctx, 'GROUP ANNUAL REPORT', 64, 56, { bg: T.soft, color: T.accent, dot: T.accentStrong, size: 20, h: 40 });
+                pill(ctx, (data.group_info?.is_merged) ? 'MERGED GROUP REPORT' : 'GROUP ANNUAL REPORT', 64, 56, { bg: T.soft, color: T.accent, dot: T.accentStrong, size: 20, h: 40 });
                 text(ctx, meta.yearLabel, 1080 - 64, 76, { size: 24, weight: 700, color: T.muted, align: 'right', baseline: 'middle', numeric: true });
 
                 // 群头像与群名
@@ -168,11 +203,21 @@
                 drawAvatarCircle(ctx, { name: gi.name, avatar: groupAvUrl, avatarChar: (gi.name || '群').slice(0, 1), color: T.accentStrong }, 1080 / 2, avatarY, 82, images, T, T.card);
 
                 const isMergedGroup = Boolean(gi.is_merged);
-                const mergedCount = (gi.merged_groups || []).length || Number(gi.merged_count || 0);
+                const mergedCount = mergedGroupCount(data);
                 const tagLabel = `${gi.platform === 'qq' ? 'QQ 群聊' : '微信群聊'}${isMergedGroup ? `合并（${mergedCount} 个群）` : ''}年度报告`;
                 text(ctx, tagLabel, 1080 / 2, avatarY + 124, { size: 23, weight: 700, color: T.accent, align: 'center', baseline: 'middle' });
-                text(ctx, gi.name || '群聊', 1080 / 2, avatarY + 196, { size: 62, weight: 800, color: T.title, align: 'center', baseline: 'middle', maxWidth: 940 });
-                text(ctx, `${meta.rangeLabel} · ${gi.member_count ? (gi.member_count_estimated ? '约' : '') + fmt(gi.member_count) + ' 名成员' : ''} · 期内 ${fmt(gi.active_speakers)} 人冒泡`, 1080 / 2, avatarY + 250, { size: 23, color: T.sub, align: 'center', baseline: 'middle', maxWidth: 940 });
+                if (isMergedGroup) {
+                    const srcNames = mergedGroupNames(data).join('、');
+                    text(ctx, '群聊合并年度报告', 1080 / 2, avatarY + 190, { size: 56, weight: 800, color: T.title, align: 'center', baseline: 'middle', maxWidth: 940 });
+                    text(ctx, `${meta.rangeLabel} · 期内 ${fmt(gi.active_speakers)} 人冒泡 · ${mergedCount} 个群并列统计`, 1080 / 2, avatarY + 236, { size: 20, color: T.sub, align: 'center', baseline: 'middle', maxWidth: 940 });
+                    const coverList = `合并群聊（不分主副）：${srcNames}`;
+                    let coverListSize = 16;
+                    while (coverListSize > 10 && textWidth(ctx, coverList, coverListSize, 600) > 940) coverListSize -= 0.5;
+                    text(ctx, coverList, 1080 / 2, avatarY + 266, { size: coverListSize, weight: 600, color: T.accent, align: 'center', baseline: 'middle', maxWidth: 940 });
+                } else {
+                    text(ctx, groupDisplayName(data), 1080 / 2, avatarY + 196, { size: 62, weight: 800, color: T.title, align: 'center', baseline: 'middle', maxWidth: 940 });
+                    text(ctx, `${meta.rangeLabel} · ${gi.member_count ? (gi.member_count_estimated ? '约' : '') + fmt(gi.member_count) + ' 名成员' : ''} · 期内 ${fmt(gi.active_speakers)} 人冒泡`, 1080 / 2, avatarY + 250, { size: 23, color: T.sub, align: 'center', baseline: 'middle', maxWidth: 940 });
+                }
 
                 // 2×2 核心宫格
                 const tiles = [
@@ -216,7 +261,7 @@
 
             gOverview(ctx, T, meta, data, H) {
                 const bs = data.basic_stats || {};
-                drawStandardHeader(ctx, T, 1080, meta.cardNo, `群聊年报 · ${shortGroupName(data, 6)}`, '这个群有多热闹？', `正常消息 ${fmt(bs.total_messages)} 条 · 另有系统提示 ${fmt(bs.system_count)} 条未计入`);
+                drawStandardHeader(ctx, T, 1080, meta.cardNo, `群聊年报 · ${groupCardTag(data, 6)}`, '这个群有多热闹？', `正常消息 ${fmt(bs.total_messages)} 条 · 另有系统提示 ${fmt(bs.system_count)} 条未计入`);
                 const items = [
                     { label: '活跃日均消息', val: fmt(bs.avg_per_day), sub: '总消息 ÷ 有发言天数' },
                     { label: '自然日均消息', val: fmt(bs.avg_per_calendar_day), sub: `共跨 ${fmt(bs.range_days)} 个自然日` },
@@ -267,7 +312,7 @@
             gTopSpeakers(ctx, T, meta, data, H) {
                 const list = (data.member_rankings?.by_messages || []).slice(0, 10);
                 const maxV = Math.max(...list.map(r => Number(r.value) || 0), 1);
-                drawStandardHeader(ctx, T, 1080, meta.cardNo, `群聊年报 · ${shortGroupName(data, 6)}`, '群友发言榜 Top 10', '按群内正常消息条数 · 优先展示群昵称');
+                drawStandardHeader(ctx, T, 1080, meta.cardNo, `群聊年报 · ${groupCardTag(data, 6)}`, '群友发言榜 Top 10', '按群内正常消息条数 · 优先展示群昵称');
                 const top = H > 1200 ? 254 : 238;
                 const bottom = H - 116;
                 const n = list.length || 1;
@@ -305,7 +350,7 @@
                     { icon: '📅', title: '全勤小标兵', it: mr.by_active_days?.[0], val: v => `${fmt(v)} 天`, unit: '发言天数', sub: '群内出勤率天花板', color: '#0ea5e9' },
                     { icon: '✍️', title: '码字冠军', it: mr.by_words?.[0], val: v => wanText(v), unit: '累计字数', sub: '文字输出担当', color: '#8b5cf6' }
                 ];
-                drawStandardHeader(ctx, T, 1080, meta.cardNo, `群聊年报 · ${shortGroupName(data, 6)}`, '群友特色称号墙', '每个群都有这六种宝藏群友（优先用群昵称）');
+                drawStandardHeader(ctx, T, 1080, meta.cardNo, `群聊年报 · ${groupCardTag(data, 6)}`, '群友特色称号墙', '每个群都有这六种宝藏群友（优先用群昵称）');
                 const cols = 3, cw = 304, gx = 20, gy = 24;
                 const top = 254;
                 const bottom = H - 130;
@@ -326,7 +371,7 @@
 
             gMonthlyMvp(ctx, T, meta, data, H) {
                 const mvp = data.monthly_mvp || [];
-                drawStandardHeader(ctx, T, 1080, meta.cardNo, `群聊年报 · ${shortGroupName(data, 6)}`, '每月话事人', '每个月撑起群聊话题量的那位群友');
+                drawStandardHeader(ctx, T, 1080, meta.cardNo, `群聊年报 · ${groupCardTag(data, 6)}`, '每月话事人', '每个月撑起群聊话题量的那位群友');
                 const cols = mvp.length > 6 ? 4 : 3, gx = 18, gy = 16;
                 const cw = (952 - gx * (cols - 1)) / cols;
                 const top = 248;
@@ -365,7 +410,7 @@
                 const ta = data.time_analysis || {};
                 const months = Array.isArray(ta.monthly_distribution) ? ta.monthly_distribution : [];
                 const hourly = Array.isArray(ta.hourly_distribution) ? ta.hourly_distribution : [];
-                drawStandardHeader(ctx, T, 1080, meta.cardNo, `群聊年报 · ${shortGroupName(data, 6)}`, '全群时间节奏', '全群什么时候最爱聊（不含系统提示）');
+                drawStandardHeader(ctx, T, 1080, meta.cardNo, `群聊年报 · ${groupCardTag(data, 6)}`, '全群时间节奏', '全群什么时候最爱聊（不含系统提示）');
                 const box1H = H > 1200 ? 430 : 360;
                 fillBox(ctx, 64, 248, 952, box1H, 28, T.card, T);
                 text(ctx, '逐月发言条数', 96, 286, { size: 22, weight: 700, color: T.title, baseline: 'middle' });
@@ -386,7 +431,7 @@
             gCalendar(ctx, T, meta, data, H) {
                 const ta = data.time_analysis || {};
                 const hl = data.highlights || {};
-                drawStandardHeader(ctx, T, 1080, meta.cardNo, `群聊年报 · ${shortGroupName(data, 6)}`, '全群热力日历', '每一天的群消息热度（按正常聊天消息统计）');
+                drawStandardHeader(ctx, T, 1080, meta.cardNo, `群聊年报 · ${groupCardTag(data, 6)}`, '全群热力日历', '每一天的群消息热度（按正常聊天消息统计）');
                 fillBox(ctx, 64, 250, 952, H > 1200 ? 470 : 360, 28, T.card, T);
                 drawHeatmapGrid(ctx, T, ta.daily_distribution || {}, { x: 128, y: 314, w: 860 }, meta);
                 // 图例
@@ -416,7 +461,7 @@
             },
 
             gWords(ctx, T, meta, data, H) {
-                drawStandardHeader(ctx, T, 1080, meta.cardNo, `群聊年报 · ${shortGroupName(data, 6)}`, '全群高频词云', '大家在群里最爱聊什么（点击网页词云可看原句）');
+                drawStandardHeader(ctx, T, 1080, meta.cardNo, `群聊年报 · ${groupCardTag(data, 6)}`, '全群高频词云', '大家在群里最爱聊什么（点击网页词云可看原句）');
                 const cloudH = H > 1200 ? 780 : 660;
                 fillBox(ctx, 64, 248, 952, cloudH, 28, T.card, T);
                 layoutWordCloud(ctx, data.vocabulary?.keywords || [], { x: 88, y: 266, w: 904, h: cloudH - 36 }, T);
@@ -447,7 +492,7 @@
 
             gHighlights(ctx, T, meta, data, H) {
                 const hl = data.highlights || {};
-                drawStandardHeader(ctx, T, 1080, meta.cardNo, `群聊年报 · ${shortGroupName(data, 6)}`, '群聊高光时刻', '那些群里最沸腾的日子与瞬间');
+                drawStandardHeader(ctx, T, 1080, meta.cardNo, `群聊年报 · ${groupCardTag(data, 6)}`, '群聊高光时刻', '那些群里最沸腾的日子与瞬间');
                 const top = 254;
                 const cardH = 104;
                 (hl.peak_days || []).forEach((d, i) => {
@@ -470,7 +515,7 @@
 
             gLurkers(ctx, T, meta, data, H) {
                 const list = (data.silent_members_preview || []).slice(0, 20);
-                drawStandardHeader(ctx, T, 1080, meta.cardNo, `群聊年报 · ${shortGroupName(data, 6)}`, `潜水围观团 · ${fmt(data.silent_count)} 人`, '在群里潜水未冒泡的群友（随机展示部分头像）');
+                drawStandardHeader(ctx, T, 1080, meta.cardNo, `群聊年报 · ${groupCardTag(data, 6)}`, `潜水围观团 · ${fmt(data.silent_count)} 人`, '在群里潜水未冒泡的群友（随机展示部分头像）');
                 const cols = 5, cw = (952 - 4 * 18) / cols, gx = 18, gy = 22;
                 const top = 260;
                 const bottom = H - 130;
@@ -496,7 +541,7 @@
         function drawTwoColumnSplit(ctx, T, meta, data, H, title, subtitle, colsDef) {
             // colsDef[i].format 可选自定义数值格式；否则显示 value + unit
             drawBackground(ctx, T, 1080, H, 11);
-            drawStandardHeader(ctx, T, 1080, meta.cardNo, `群聊年报 · ${shortGroupName(data, 6)}`, title, subtitle);
+            drawStandardHeader(ctx, T, 1080, meta.cardNo, `群聊年报 · ${groupCardTag(data, 6)}`, title, subtitle);
             colsDef.forEach((colDef, cIdx) => {
                 const x0 = 64 + cIdx * 488;
                 text(ctx, colDef.title, x0, 272, { size: 24, weight: 800, color: T.title, baseline: 'middle' });
@@ -561,8 +606,10 @@
             };
             const baseNote = map[def.id] || `口径：仅统计「${shortGroupName(data, 20)}」所选时段正常聊天消息（不含系统提示），群昵称优先`;
             if (gi.is_merged) {
-                const cnt = (gi.merged_groups || []).length || Number(gi.merged_count || 0);
-                return baseNote.replace('口径：', `口径（合并 ${cnt} 个群，同一好友跨群按一人合并）：`);
+                const cnt = mergedGroupCount(data);
+                return baseNote
+                    .replace('口径：', `口径（合并 ${cnt} 个群，并列统计、不分主副，同一好友跨群按一人合并）：`)
+                    .replace(/本群/g, '合并群聊');
             }
             return baseNote;
         }
@@ -622,20 +669,35 @@
             text(ctx, meta.rangeLabel, W - margin, y + 22, { size: 21, weight: 700, color: T.sub, align: 'right', baseline: 'middle' });
 
             const heroCardY = y + 72;
-            fillBox(ctx, margin, heroCardY, cw, 360, 32, T.card, T);
+            const posterTitleText = groupDisplayName(data);
+            const titleMaxW = cw - 240;
+            let heroTitleSize = 46, heroTitleLH = 56;
+            let heroTitleLines = wrapTextLines(ctx, posterTitleText, titleMaxW, heroTitleSize, 800);
+            if (gi.is_merged) {
+                while (heroTitleSize > 24 && heroTitleLines.length > 2) {
+                    heroTitleSize -= 2;
+                    heroTitleLH = Math.round(heroTitleSize * 1.22);
+                    heroTitleLines = wrapTextLines(ctx, posterTitleText, titleMaxW, heroTitleSize, 800);
+                }
+                if (heroTitleLines.length > 2) {
+                    heroTitleSize = 24;
+                    heroTitleLH = 31;
+                    heroTitleLines = wrapTextLines(ctx, posterTitleText, titleMaxW, heroTitleSize, 800);
+                }
+            } else {
+                heroTitleLines = [posterTitleText];
+            }
+            const titleBlockH = (heroTitleLines.length - 1) * heroTitleLH;
+            const heroCardH = 360 + titleBlockH;
+            fillBox(ctx, margin, heroCardY, cw, heroCardH, 32, T.card, T);
             const groupAv = meta.privacy === 'real' ? (gi.avatar_url || '') : '';
             drawAvatarCircle(ctx, { name: gi.name, avatar: groupAv, avatarChar: (gi.name || '群').slice(0, 1), color: T.accentStrong }, margin + 108, heroCardY + 112, 66, images, T, T.soft);
             text(ctx, `${gi.platform === 'qq' ? 'QQ 群聊' : '微信群聊'}${gi.is_merged ? '合并' : ''}年度报告`, margin + 200, heroCardY + 70, { size: 22, weight: 700, color: T.accent, baseline: 'middle' });
-            text(ctx, gi.name || '群聊', margin + 200, heroCardY + 126, { size: 46, weight: 800, color: T.title, baseline: 'middle', maxWidth: cw - 240 });
+            heroTitleLines.forEach((ln, i) => {
+                text(ctx, ln, margin + 200, heroCardY + 126 + i * heroTitleLH, { size: heroTitleSize, weight: 800, color: T.title, baseline: 'middle', maxWidth: titleMaxW });
+            });
             const memberLabel = gi.member_count ? `${gi.member_count_estimated ? '约' : ''}${fmt(gi.member_count)} 名成员` : '成员数未知';
-            text(ctx, `${memberLabel} · 期内 ${fmt(gi.active_speakers)} 人冒泡 · 我的群内昵称：${ms.name || '我'}`, margin + 200, heroCardY + 178, { size: 20, color: T.sub, baseline: 'middle', maxWidth: cw - 240 });
-            if (gi.is_merged) {
-                const srcNames = (gi.merged_groups || []).map(g => g.name).filter(Boolean).join('、');
-                const srcText = `合并来源（${(gi.merged_groups || []).length || gi.merged_count || 2} 个群）：${srcNames}`;
-                wrapTextLines(ctx, srcText, cw - 240, 18, 400).slice(0, 2).forEach((ln, i) => {
-                    text(ctx, ln, margin + 200, heroCardY + 222 + i * 26, { size: 18, color: T.muted, baseline: 'middle', maxWidth: cw - 240 });
-                });
-            }
+            text(ctx, `${memberLabel} · 期内 ${fmt(gi.active_speakers)} 人冒泡 · 我的群内昵称：${ms.name || '我'}`, margin + 200, heroCardY + 178 + titleBlockH, { size: 20, color: T.sub, baseline: 'middle', maxWidth: titleMaxW });
 
             const kpis = [
                 { l: '正常聊天消息', v: fmt(bs.total_messages), s: '不含系统提示' },
@@ -646,14 +708,15 @@
             kpis.forEach((k, i) => {
                 const kw = (cw - 48) / 4;
                 const kx = margin + 24 + i * kw;
-                fillBox(ctx, kx, heroCardY + 226, kw - 12, 106, 20, T.soft, null, false);
-                text(ctx, k.l, kx + 16, heroCardY + 250, { size: 17, color: T.sub, baseline: 'middle' });
-                text(ctx, k.v, kx + 16, heroCardY + 290, { size: 34, weight: 800, color: T.title, baseline: 'middle', numeric: true, maxWidth: kw - 40 });
-                text(ctx, k.s, kx + 16, heroCardY + 318, { size: 14, color: T.muted, baseline: 'middle' });
+                const kpiY = heroCardY + 226 + titleBlockH;
+                fillBox(ctx, kx, kpiY, kw - 12, 106, 20, T.soft, null, false);
+                text(ctx, k.l, kx + 16, kpiY + 24, { size: 17, color: T.sub, baseline: 'middle' });
+                text(ctx, k.v, kx + 16, kpiY + 64, { size: 34, weight: 800, color: T.title, baseline: 'middle', numeric: true, maxWidth: kw - 40 });
+                text(ctx, k.s, kx + 16, kpiY + 92, { size: 14, color: T.muted, baseline: 'middle' });
             });
-            y = heroCardY + 360 + 34;
+            y = heroCardY + heroCardH + 34;
             text(ctx, gi.is_merged
-                ? `口径：由 ${Number(gi.merged_count || (gi.merged_groups || []).length || 2)} 个群合并统计（同一微信/QQ 好友跨群按同一人合并）；${meta.startStr} 至 ${meta.endStr} 全部正常聊天消息（含大群，不按80人过滤，不含系统提示 ${fmt(bs.system_count)} 条）。`
+                ? `口径：由 ${mergedGroupCount(data)} 个群合并统计（同一微信/QQ 好友跨群按同一人合并，不分主副）；${meta.startStr} 至 ${meta.endStr} 全部正常聊天消息（含大群，不按80人过滤，不含系统提示 ${fmt(bs.system_count)} 条）。`
                 : `口径：仅「${gi.name || '本群'}」${meta.startStr} 至 ${meta.endStr} 全部正常聊天消息（含大群，不按80人过滤，不含系统提示 ${fmt(bs.system_count)} 条）。`, margin + 6, y, { size: 17, color: T.muted, baseline: 'middle', maxWidth: cw });
             y += 52;
 
@@ -817,6 +880,7 @@
             ctx.stroke();
             y += 30;
             const notes = [
+                ...(gi.is_merged ? [`合并群聊（${mergedGroupCount(data)} 个，并列统计、不分主副）：${mergedGroupNames(data).join('、')}`] : []),
                 ...(gi.is_merged ? [`合并口径：${data.caliber_notes?.merge || `由 ${Number(gi.merged_count || (gi.merged_groups || []).length || 2)} 个群合并统计（当作一个虚拟群），同一微信/QQ 好友跨群按同一人合并。`}`] : []),
                 `字数与句长口径：${data.caliber_notes?.words || '仅统计文本/引用/转发字符（含标点），图片表情计0。'}`,
                 `昵称口径：${data.caliber_notes?.names || '群名片（群昵称）> 群内显示名 > 微信/QQ昵称。'}`,
@@ -830,7 +894,11 @@
                 });
             });
             y += 14;
-            text(ctx, `${groupFootName(data, 20)} · ${meta.rangeLabel} · ${gi.is_merged ? '群聊合并年度报告' : '群聊年度报告'}`, margin, y, { size: 19, weight: 700, color: T.sub, baseline: 'middle', maxWidth: cw - 260 });
+            const posterFootLabel = `${groupFootName(data)} · ${meta.rangeLabel} · ${gi.is_merged ? '群聊合并年度报告' : '群聊年度报告'}`;
+            let posterFootSize = 19;
+            const posterFootMaxW = cw - 260;
+            while (posterFootSize > 11 && textWidth(ctx, posterFootLabel, posterFootSize, 700) > posterFootMaxW) posterFootSize -= 0.5;
+            text(ctx, posterFootLabel, margin, y, { size: posterFootSize, weight: 700, color: T.sub, baseline: 'middle', maxWidth: posterFootMaxW });
             text(ctx, 'Chat Insight 生成', W - margin, y, { size: 19, color: T.muted, align: 'right', baseline: 'middle' });
             const finalH = Math.min(scratchH, Math.ceil(y + 40));
 
@@ -952,7 +1020,11 @@
                     text(ctx, l, M, H - 92 + i * 22, { size: 13.5, color: T.muted, baseline: 'middle', maxWidth: CW });
                 });
                 const footY = H - 36;
-                text(ctx, `${groupFootName(data, 18)}  ·  ${meta.rangeLabel}`, M, footY, { size: 14.5, color: T.sub, baseline: 'middle', maxWidth: CW - 180 });
+                const pageFootLabel = `${groupFootName(data)}  ·  ${meta.rangeLabel}`;
+                const pageFootMaxW = CW - 180;
+                let pageFootSize = 14.5;
+                while (pageFootSize > 9 && textWidth(ctx, pageFootLabel, pageFootSize, 400) > pageFootMaxW) pageFootSize -= 0.5;
+                text(ctx, pageFootLabel, M, footY, { size: pageFootSize, color: T.sub, baseline: 'middle', maxWidth: pageFootMaxW });
                 text(ctx, `${nf(no)} / ${nf(totalPages)}`, W - M, footY, { size: 15, weight: 500, color: T.sub, align: 'right', baseline: 'middle', serif: true, tracking: 1 });
                 const out = document.createElement('canvas');
                 out.width = W;
@@ -1096,30 +1168,47 @@
                 ctx.restore();
                 hairline(ctx, M, W - M, 84, T.divider, 1);
 
-                // 群头像 + 群名（衬线大字，自动换行）+ 群档案信息
+                // 群头像 + 群名（衬线大字）：合并报告完整列出所有群聊名，自动缩字号并换行，不加「等」
                 const gAv = meta.privacy === 'mask' ? '' : (gi.avatar_url || '');
                 drawAvatarCircle(ctx, { name: gi.name, avatar: gAv, avatarChar: (gi.name || '群').slice(0, 1), color: T.accent }, M + 50, 170, 48, images, T, null);
                 const nx = M + 122;
                 const nameW = W - M - nx;
-                const nameLines = [];
-                let nameCur = '';
-                for (const ch of String(gi.name || '群聊')) {
-                    if (nameLines.length < 1 && nameCur && textWidth(ctx, nameCur + ch, 42, 600, false, true) > nameW) {
-                        nameLines.push(nameCur);
-                        nameCur = ch;
-                    } else {
-                        nameCur += ch;
+                const wrapSerifTitle = (str, size) => {
+                    const out = [];
+                    let line = '';
+                    for (const ch of String(str || '')) {
+                        const test = line + ch;
+                        if (line && textWidth(ctx, test, size, 600, false, true) > nameW) { out.push(line); line = ch; }
+                        else line = test;
                     }
+                    if (line) out.push(line);
+                    return out.length ? out : [''];
+                };
+                const titleText = groupDisplayName(data);
+                let nameSize = 42, nameLH = 56;
+                let nameLines = wrapSerifTitle(titleText, nameSize);
+                if (gi.is_merged) {
+                    // 先尝试 2 行内完整显示，逐步缩小字号；仍超 2 行则允许自然换行
+                    while (nameSize > 24 && nameLines.length > 2) {
+                        nameSize -= 2;
+                        nameLH = Math.round(nameSize * 1.32);
+                        nameLines = wrapSerifTitle(titleText, nameSize);
+                    }
+                    if (nameLines.length > 2) {
+                        nameSize = 24;
+                        nameLH = 32;
+                        nameLines = wrapSerifTitle(titleText, nameSize);
+                    }
+                } else {
+                    nameLines = nameLines.slice(0, 2);
                 }
-                if (nameCur) nameLines.push(nameCur);
-                if (!nameLines.length) nameLines.push(gi.name || '群聊');
                 nameLines.forEach((ln, i) => {
-                    text(ctx, ln, nx - 2, 162 + i * 56, { size: 42, weight: 600, color: T.title, baseline: 'middle', serif: true, maxWidth: nameW });
+                    text(ctx, ln, nx - 2, 162 + i * nameLH, { size: nameSize, weight: 600, color: T.title, baseline: 'middle', serif: true, maxWidth: nameW });
                 });
                 const memberLabel = (gi.member_count && !gi.member_count_estimated) ? `${fmt(gi.member_count)} 名成员` : '';
                 const speakerLabel = `${fmt(bs.speaker_count || gi.active_speakers || 0)} 人发言`;
-                const infoY = 162 + (nameLines.length - 1) * 56 + 48;
-                text(ctx, `${gi.platform === 'qq' ? 'QQ 群聊' : '微信群聊'}${memberLabel ? ' · ' + memberLabel : ''} · 期内 ${speakerLabel}`, nx, infoY, { size: 15.5, color: T.sub, baseline: 'middle', maxWidth: nameW });
+                const infoY = 162 + (nameLines.length - 1) * nameLH + 48;
+                text(ctx, `${gi.platform === 'qq' ? 'QQ 群聊' : '微信群聊'}${gi.is_merged ? ` · 合并 ${mergedGroupCount(data)} 个群（并列统计、不分主副）` : ''}${memberLabel ? ' · ' + memberLabel : ''} · 期内 ${speakerLabel}`, nx, infoY, { size: 15.5, color: T.sub, baseline: 'middle', maxWidth: nameW });
                 let y = Math.max(170 + 48, infoY + 14) + 34;
                 hairline(ctx, M, W - M, y, T.divider, 1);
                 y += 34;
@@ -1151,6 +1240,7 @@
 
                 y = sec(ctx, y, '02', '群聊年鉴小档案', '统计范围与口径速查');
                 const notes = [
+                    ...(gi.is_merged ? [['合并群聊', `共 ${mergedGroupCount(data)} 个（并列统计、不分主副）：${mergedGroupNames(data).join('、')}`]] : []),
                     ...(gi.is_merged ? [['合并口径', data.caliber_notes?.merge || `由 ${Number(gi.merged_count || (gi.merged_groups || []).length || 2)} 个群合并统计（当作一个虚拟群），同一微信/QQ 好友跨群按同一人合并`]] : []),
                     ['统计区间', `${meta.startStr} 至 ${meta.endStr}（本地自然时间）`],
                     ['发言规模', `期内共 ${fmt(bs.speaker_count)} 位群友发言，累计 ${fmt(bs.total_messages)} 条正常消息；前 5 名群友占全群 ${bs.top5_share}%`],
@@ -1411,6 +1501,7 @@
 
                 y = sec(ctx, y, hasLurk ? '03' : '02', '统计口径说明', '');
                 const notes = [
+                    ...(gi.is_merged ? [`合并群聊（${mergedGroupCount(data)} 个，并列统计、不分主副）：${mergedGroupNames(data).join('、')}`] : []),
                     ...(gi.is_merged ? [`合并口径：${data.caliber_notes?.merge || `由 ${Number(gi.merged_count || (gi.merged_groups || []).length || 2)} 个群合并统计（当作一个虚拟群），同一微信/QQ 好友跨群按同一人合并。`}`] : []),
                     `字数口径：${data.caliber_notes?.words || '仅统计文本/引用/转发字符（含标点），图片、表情、语音计 0。'}`,
                     `昵称口径：${cleanNamesNote(data.caliber_notes?.names, gi.platform)}`,

@@ -116,8 +116,8 @@
                 hint.textContent = `已选 ${chosen.length} 个群，但包含微信与 QQ 两个平台：暂不支持跨平台合并，请只保留同一平台的群聊。`;
             } else {
                 const total = chosen.reduce((s, c) => s + (Number(c.message_count) || 0), 0);
-                const names = chosen.map(c => c.name).slice(0, 3).join('、') + (chosen.length > 3 ? ' 等' : '');
-                hint.textContent = `将把 ${chosen.length} 个群（${names}）合并当作一个虚拟群统计，累计约 ${fmt(total)} 条：同一微信/QQ 好友跨群按同一人合并，群昵称/头像优先取发言最多的主群；日期范围与统计口径同单群报告。`;
+                const names = chosen.map(c => c.name).join('、');
+                hint.textContent = `将把 ${chosen.length} 个群（${names}）合并当作一个虚拟群统计，累计约 ${fmt(total)} 条：同一微信/QQ 好友跨群按同一人合并，各群并列统计、不分主副群；日期范围与统计口径同单群报告。`;
             }
         }
     }
@@ -1558,8 +1558,12 @@
         const mergedCount = mergedGroups.length || Number(gi.merged_count || 0);
         const platformLabel = gi.platform === 'wechat' ? '微信群聊' : gi.platform === 'qq' ? 'QQ 群聊' : '群聊';
         const memberText = gi.member_count ? `${gi.member_count_estimated ? '约' : ''}${fmt(gi.member_count)} 名成员` : '成员数未知';
+        const heroTitle = (isMergedGroup && mergedGroups.length)
+            ? (mergedCount === 2 ? mergedGroups.map(g => g.name).join(' + ') : mergedGroups.map(g => g.name).join('、'))
+            : (gi.name || '群聊');
         const ann = !isMergedGroup && gi.announcement ? `<div class="group-announcement"><i class="bi bi-megaphone me-1"></i>群公告：${escapeHtml(gi.announcement)}</div>` : '';
         const mergedChips = isMergedGroup && mergedGroups.length ? `
+            <div class="group-merged-caption"><i class="bi bi-collection me-1"></i>合并的群聊（${fmt(mergedCount)} 个，并列统计、不分主副）</div>
             <div class="group-merged-chips">
                 ${mergedGroups.map(g => `
                     <span class="group-merged-chip" title="${escapeAttr(g.name)}">
@@ -1575,7 +1579,7 @@
                     <div class="group-hero-avatar-row">
                         ${renderAvatar(gi.avatar_url, gi.name, gi.user_id, 'lg')}
                         <div style="min-width:0">
-                            <h3 class="group-hero-name mb-1">${escapeHtml(gi.name || '群聊')}</h3>
+                            <h3 class="group-hero-name mb-1${isMergedGroup ? ' is-merged' : ''}">${escapeHtml(heroTitle)}</h3>
                             <div class="group-hero-meta-line mb-0">
                                 <span>${platformLabel}${isMergedGroup ? ` · 合并 ${fmt(mergedCount)} 个群` : ''}</span><span>·</span><span>${memberText}</span><span>·</span><span>期内 ${fmt(gi.active_speakers || bs.speaker_count)} 人发言</span>
                             </div>
@@ -1712,13 +1716,13 @@
 
             ${isMergedGroup && mergedGroups.length ? `
             <section class="report-section glass-section">
-                <div class="section-title"><span class="section-icon">🧩</span><div><h4>合并群聊构成</h4><p>${fmt(mergedCount)} 个群各自贡献了多少热度</p>${scopeNote('按所选各群在报告区间内的正常消息条数汇总；占比分母为合并后的正常消息总数（不含系统提示）。按消息量降序，第 1 个为主群（决定合并展示名与群名片/群昵称优先顺序）；同一微信/QQ 好友跨群按同一人合并统计。', 'mt-1 mb-0')}</div></div>
+                <div class="section-title"><span class="section-icon">🧩</span><div><h4>合并群聊构成</h4><p>${fmt(mergedCount)} 个群各自贡献了多少热度</p>${scopeNote('按所选各群在报告区间内的正常消息条数汇总（仅按消息量降序展示各群贡献，不分主副群）；占比分母为合并后的正常消息总数（不含系统提示）；同一微信/QQ 好友跨群按同一人合并统计。', 'mt-1 mb-0')}</div></div>
                 <div class="group-merged-grid">
                     ${mergedGroups.map((g, idx) => `
                         <div class="group-merged-card">
                             ${renderAvatar(g.avatar_url, g.name, g.user_id, 'sm')}
                             <div class="gm-info">
-                                <div class="gm-name" title="${escapeAttr(g.name)}">${idx === 0 ? '<span class="group-rank-src-pill">主群</span> ' : ''}${escapeHtml(g.name)}</div>
+                                <div class="gm-name" title="${escapeAttr(g.name)}">${escapeHtml(g.name)}</div>
                                 <div class="gm-meta">${fmt(g.message_count)} 条 · ${fmt(g.speaker_count)} 人发言 · 活跃 ${fmt(g.active_days)} 天${g.member_count ? ` · ${g.member_count_estimated ? '约 ' : ''}${fmt(g.member_count)} 人` : ''}</div>
                                 <div class="gm-share"><i style="width:${Math.max(0, Math.min(100, Number(g.share_pct) || 0))}%"></i></div>
                             </div>
@@ -1731,7 +1735,7 @@
             <section class="report-section">
                 <div class="section-title"><span class="section-icon">🎖️</span><div><h4>群友荣耀榜 · 群昵称优先</h4><p>七种视角看看群里都是谁在发光发热</p>${scopeNote(rankScopeName, 'mt-1 mb-0')}</div></div>
                 <div class="group-rank-grid">
-                    ${renderGroupRankCard('💬 发言条数王', '按正常聊天消息条数排行（不含系统提示）', mr.by_messages, '条', `仅「${gi.name}」期内条数；不含图片/文字类型限制。${rankScopeName}`)}
+                    ${renderGroupRankCard('💬 发言条数王', '按正常聊天消息条数排行（不含系统提示）', mr.by_messages, '条', `仅${isMergedGroup ? `合并的 ${mergedCount} 个群` : `「${gi.name}」`}期内条数；不含图片/文字类型限制。${rankScopeName}`)}
                     ${renderGroupRankCard('✍️ 码字字数王', '谁写的字最多（含标点字符）', mr.by_words, '字', `${scopeWords}。${rankScopeName}`)}
                     ${renderGroupRankCard('📅 全勤签到王', '发言天数最多的群友', mr.by_active_days, '天', `统计期内有非系统发言的自然日数（最多 ${fmt(bs.active_days)} 天）。${rankScopeName}`)}
                     ${renderGroupRankCard('🌙 深夜守夜人', '23:00–06:00 发言最多', mr.by_night, '条', '按消息本地时间 23:00–05:59 共 7 个小时汇总条数。' + rankScopeName)}

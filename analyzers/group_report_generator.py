@@ -435,7 +435,7 @@ class GroupReportGenerator:
                 ORDER BY timestamp ASC
             ''', ids + [start_bound, end_bound]).fetchall()
             self_sender_ids = {str(x) for x in _self_sender_ids(conn)}
-            # 按期内消息量降序确定主群（决定合并显示名、群名片优先级与来源排序）
+            # 按期内消息量降序排序（仅用于来源展示顺序与跨群昵称/头像回退顺序，不区分主副群）
             grp_msg_cnt: Counter = Counter()
             for r in raw_rows:
                 grp_msg_cnt[int(r[0])] += 1
@@ -444,11 +444,11 @@ class GroupReportGenerator:
             primary_meta = groups_meta[primary_uid]
             room_identifier = primary_meta['identifier']
             if is_merged:
-                lead_name = groups_meta[primary_uid]['name']
-                group_name = (
-                    f'{lead_name} + {groups_meta[ordered_ids[1]]["name"]}'
-                    if len(ordered_ids) == 2 else f'{lead_name} 等 {len(ordered_ids)} 个群'
-                )
+                # 合并展示名完整并列列出所有群聊名（不加「等」、不分主副）；完整清单见 group_info.merged_groups
+                if len(ordered_ids) == 2:
+                    group_name = f'{groups_meta[ordered_ids[0]]["name"]} + {groups_meta[ordered_ids[1]]["name"]}'
+                else:
+                    group_name = '、'.join(groups_meta[i]['name'] for i in ordered_ids)
             else:
                 group_name = primary_meta['name']
 
@@ -482,7 +482,7 @@ class GroupReportGenerator:
                         else:
                             if nk and u not in qq_group_nicks:
                                 qq_group_nicks[u] = str(nk).strip()
-                    # 群名片：主群优先，其余群依次兜底
+                    # 群名片：按展示顺序依次兜底（不区分主副）
                     for gcode in sel_codes:
                         for u, gc in (code_cards.get(gcode) or {}).items():
                             if gc and u not in qq_group_cards:
@@ -532,7 +532,7 @@ class GroupReportGenerator:
                 sids = moect_sids_by_uid.get(uid) or []
                 wxid_by_sid_by_uid[uid] = self._resolve_moect_sender_wxids(rid, sids) if (rid and sids) else {}
         room_meta: Dict[str, Any] = room_meta_by_uid.get(primary_uid) or {}
-        # 合并群名片（主群优先，其余群补充）
+        # 合并群名片（按展示顺序依次补充，不区分主副）
         group_cards: Dict[str, str] = {}
         if platform == 'wechat':
             for uid in ordered_ids:
@@ -570,7 +570,7 @@ class GroupReportGenerator:
                         qq_group_nicks[self_qq_uin_counter.most_common(1)[0][0]] = str(raw['nick']).strip()
                         break
 
-        # 合并后的群成员快照（去重并集，主群昵称优先）
+        # 合并后的群成员快照（去重并集，按展示顺序取昵称，不区分主副）
         snap_members: Dict[str, str] = {}
         wechat_all_members: set = set()
         ext_members_all: set = set()
