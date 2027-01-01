@@ -170,16 +170,50 @@ public partial class MainWindow
             await Navigate(Page.Home);
             Status($"新增 {N(done, "total_messages"):N0} 条消息" + (errors > 0 ? $"，有 {errors} 项失败，请检查日志。" : "。"));
         }
-        Add(Row(Text("数据来源"), platform),
+        var toolInfo = Hint("正在检测 Moect 与 QQ Chat Exporter（QCE）的安装位置…");
+        async Task LoadTools()
+        {
+            var tools = (await api.Call("integrations/status"))["platforms"]!;
+            var lines = new List<string>();
+            foreach (var (id, title) in new[] { ("moect", "微信 · Moect"), ("qce", "QQ · QCE") })
+            {
+                var item = tools[id]!;
+                bool installed = item["installed"]?.GetValue<bool>() == true;
+                string where = S(item, "active_path");
+                string how = S(item, "source") switch {
+                    "configured" => "已配置", "config" => "配置文件", "env" => "环境变量",
+                    "registry" => "注册表", "detected" => "自动检测", "missing" => "未找到", _ => ""
+                };
+                lines.Add($"{title}：{(installed ? "已安装" : "未安装")}　{(where == "" ? "（未填写路径）" : where)}{(how == "" ? "" : $"　[{how}]")}");
+                if (item["issues"] is JsonArray problems)
+                    foreach (var problem in problems) lines.Add($"　· {problem}");
+            }
+            toolInfo.Text = string.Join("\n", lines);
+        }
+        var toolCard = Card(Text("第三方导出工具与配置", 17, true),
+            Hint("Chat Insight 不含聊天记录读取或导出实现：微信使用 Moect（github.com/mofan6/Moect），QQ 使用 QQ Chat Exporter（QCE，github.com/shuakami/qq-chat-exporter），均为独立第三方开源工具，需自行下载安装；本项目只通过本机接口或导出文件与它们对接。"),
+            toolInfo,
+            Row(ActionButton("自动检测并填入配置", async () =>
+            {
+                var info = await api.Call("integrations/detect", new { apply = true });
+                var changes = info["applied"]!.AsObject().Select(kv => $"{kv.Key} = {kv.Value}").ToArray();
+                await Navigate(Page.Import);
+                Status(changes.Length > 0 ? "已自动检测并写入配置：" + string.Join("；", changes) : "已检测安装位置，当前配置有效，无需改动。");
+            }, true, "正在检测 Moect 与 QCE 的安装位置…"),
+                ActionButton("重新检测", LoadTools)),
+            Hint("使用顺序：安装 Moect / QCE → 点击“自动检测并填入配置” → 在下方“连接本机工具”中点击“测试连接”并启动。"));
+        Add(toolCard, Row(Text("数据来源"), platform),
             Card(Text("从文件夹导入", 17, true), Hint("选择包含聊天 JSON 的导出目录。重复消息会按来源标识跳过。"),
                  Browse(folder), Row(ActionButton("开始导入", () => Load(false), true, "正在导入…"), scan), batchArea),
             Card(Text("连接本机工具", 17, true), source, Row(launch, refresh, ActionButton("检查状态", Probe),
                 ActionButton("测试连接", async () =>
                 {
                     var result = await api.Call("integrations/test", new { platform = QQ() ? "qce" : "moect" });
-                    Status(S(result, "message"));
+                    var advice = S(result, "hint");
+                    Status(S(result, "message") + (advice == "" ? "" : "　" + advice));
                 }), ActionButton("配置工具", () => Navigate(Page.Settings))),
                 Row(scope, incremental), sessionPanel, Row(ActionButton("开始同步", () => Load(true), true))));
+        await LoadTools();
         var history = await api.Call("import/history");
         if (history.AsArray().Count > 0)
         {
