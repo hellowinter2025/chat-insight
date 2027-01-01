@@ -346,10 +346,18 @@
             moect_mcp: ($('#moect-mcp-path')?.value || '').trim(),
             moect_export: ($('#moect-export-path')?.value || '').trim(),
             qce_dir: ($('#qce-dir-path')?.value || '').trim(),
-            qce_port: Number($('#qce-port-input')?.value || 40653),
-            qce_token: ($('#qce-token-input')?.value || '').trim()
+            qce_port: Number($('#qce-port-input')?.value || 40653)
         };
-        await api('/api/config/paths', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(payload) });
+        const token = $('#qce-token-input');
+        const clear = $('#qce-token-clear');
+        if (clear?.checked) payload.qce_token = '';
+        else if (token?.value.trim()) payload.qce_token = token.value.trim();
+        const saved = await api('/api/config/paths', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(payload) });
+        if (token) {
+            token.value = '';
+            token.placeholder = saved.paths.has_qce_token ? '已配置，留空沿用' : '自动读取 security.json';
+        }
+        if (clear) clear.checked = false;
         toast('路径与 QCE 配置已保存');
     }
 

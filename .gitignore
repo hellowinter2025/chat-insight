@@ -55,5 +55,11 @@ desktop.ini
 # --- Local temp / scratch ---
 _tmp_*
 _work/
+dist/
+desktop/bin/
+desktop/obj/
+tests/Installed/bin/
+tests/Installed/obj/
+.dotnet/
 *.tmp
 *.bak

@@ -5,7 +5,6 @@ import re
 from collections import Counter, defaultdict
 from datetime import datetime, timedelta
 from typing import Dict, List, Tuple, Optional, Any
-import numpy as np
 from concurrent.futures import ThreadPoolExecutor
 import time
 

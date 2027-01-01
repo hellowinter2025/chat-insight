@@ -20,6 +20,7 @@ import json
 import logging
 import os
 import sqlite3
+from core.sqlite_options import configure_cache
 from datetime import datetime
 from functools import lru_cache
 from pathlib import Path
@@ -91,7 +92,7 @@ class MoectExportParser:
         conn.execute('PRAGMA synchronous=NORMAL')
         conn.execute('PRAGMA journal_mode=WAL')
         conn.execute('PRAGMA temp_store=MEMORY')
-        conn.execute('PRAGMA cache_size=-262144')
+        configure_cache(conn)
         conn.execute('PRAGMA mmap_size=1073741824')
         conn.execute('PRAGMA wal_autocheckpoint=20000')
         return conn

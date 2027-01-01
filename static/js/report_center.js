@@ -29,8 +29,13 @@
         return `${y}-${m}-${day}`;
     }
 
-    function setDefaultDates() {
-        const end = new Date();
+    async function setDefaultDates() {
+        if (!$('#startDate') || !$('#endDate')) return;
+        let end = new Date();
+        try {
+            const stats = await api('/api/stats/basic');
+            if (stats.last_date) end = new Date(stats.last_date + 'T12:00:00');
+        } catch (_) { /* No data yet, use this year. */ }
         const start = new Date(end.getFullYear(), 0, 1);
         if ($('#startDate') && !$('#startDate').value) $('#startDate').value = localDateStr(start);
         if ($('#endDate') && !$('#endDate').value) $('#endDate').value = localDateStr(end);
@@ -187,6 +192,12 @@
         if ($('#duoUserSelection')) $('#duoUserSelection').hidden = !duo;
         if ($('#groupUserSelection')) $('#groupUserSelection').hidden = !group;
         if ($('#aiSwitchWrap')) $('#aiSwitchWrap').hidden = group;
+        if ($('#rankingWrap')) $('#rankingWrap').hidden = value === 'duo';
+        if ($('#rankingLimit')) {
+            const input = $('#rankingLimit');
+            input.max = group ? '50' : '100';
+            if (group && Number(input.value) > 50) input.value = '50';
+        }
         if (group && $('#enableAI')) $('#enableAI').checked = false;
         if (duo) loadDuoCandidates().catch(error => toast(error.message, 'error'));
         if (group) loadGroupCandidates().catch(error => toast(error.message, 'error'));
@@ -217,6 +228,10 @@
     function validateParams(params) {
         if (!params.start_date || !params.end_date) {
             toast('请选择报告时间范围', 'warning');
+            return false;
+        }
+        if (params.start_date > params.end_date) {
+            toast('开始日期不能晚于结束日期', 'warning');
             return false;
         }
         if (params.type === 'duo' && !params.contact_id) {
@@ -398,7 +413,7 @@
         const type = $('#historyTypeFilter')?.value || '';
         const reports = await api(`/api/reports/list?limit=50${type ? `&type=${encodeURIComponent(type)}` : ''}`);
         if (!reports.length) {
-            container.innerHTML = '<div class="empty-state compact"><p>暂无历史报告</p></div>';
+            container.innerHTML = '<div class="empty-state compact"><p>还没有报告。选择日期后点击「立即生成报告」。</p></div>';
             return;
         }
         container.innerHTML = reports.map(report => {
@@ -407,8 +422,9 @@
             const isMergedGroup = isGroupItem && Boolean(report.is_merged);
             const badgeClass = isGroupItem ? (isMergedGroup ? 'text-bg-success' : 'text-bg-warning') : (isDuoItem ? 'text-bg-success' : 'text-bg-primary');
             const badgeText = isGroupItem ? (isMergedGroup ? `合并群年报${report.merged_count ? ' · ' + report.merged_count + '群' : ''}` : '群聊年报') : (isDuoItem ? '双人' : '个人');
-            const groupTitle = isGroupItem && report.group_name
-                ? `<span class="text-truncate" style="max-width:300px" title="${escapeHtml(report.group_name)}">「${escapeHtml(report.group_name)}」</span>`
+            const subject = isGroupItem ? report.group_name : report.contact_name;
+            const groupTitle = subject
+                ? `<span class="text-truncate" style="max-width:300px" title="${escapeHtml(subject)}">「${escapeHtml(subject)}」</span>`
                 : '';
             return `
             <div class="history-report-item">
@@ -489,7 +505,7 @@
                 ${scopeNote(cn.words || '字数仅统计文本/引用回复/转发类消息字符（含标点），图片、表情、系统消息计 0。', 'mb-1')}
                 ${scopeNote(cn.night || '深夜为 23:00–06:00，早起为 06:00–09:00，连发为相邻间隔 ≤10 分钟。', 'mb-1')}
                 ${isMergedGroup ? scopeNote(cn.silent || '潜水名单来自所选各群当前成员快照的并集与期内发言 wxid 差集（同一人跨群只算一次），仅供娱乐。', 'mb-1') : ''}
-                ${scopeNote('本报告适合发回群里：默认展示真实群昵称与真实群友头像（图片导出隐私设置默认“真实昵称”），原句弹窗发言人同样优先使用群昵称。', 'mb-0')}
+                ${scopeNote('报告和 PDF 会展示群昵称与头像。分享图片前请核对隐私选项、群名和词云。', 'mb-0')}
             </div>`;
         }
         if (isDuo) {
@@ -524,6 +540,7 @@
                 ${renderDuoParticipants(data)}
                 ${renderDuoAnalysis(data)}
                 ${renderDuoDistributions(data)}
+                ${renderAIAnalysis(data.ai_analysis)}
         ` : `
                 ${renderBasicStats(data.basic_stats, data.group_analysis)}
                 ${renderDistributions(data.basic_stats)}
@@ -538,7 +555,9 @@
         container.innerHTML = `
             <div class="report-rendered">
                 ${isGroup ? renderGroupHero(data) : renderReportHeader(data)}
-                ${globalScopeBannerHtml(data, isDuo)}
+                <details class="report-scope-info"><summary>查看统计范围与计算方式</summary>
+                    ${globalScopeBannerHtml(data, isDuo)}
+                </details>
                 ${bodyHtml}
                 <details class="raw-report mt-4">
                     <summary>查看原始报告 JSON</summary>
@@ -634,11 +653,11 @@
             <div class="report-hero report-hero-pro">
                 <div class="report-hero-main">
                     <div class="report-kicker">${isDuo ? 'Duo Insight' : 'Personal Insight'}</div>
-                    <h3>聊天记录分析报告</h3>
+                    <h3>${isDuo ? '双人聊天报告' : '个人聊天报告'}</h3>
                     ${duoAvatars}
                     <p>${escapeHtml(period.start_date || data.start_date || '全部')} 至 ${escapeHtml(period.end_date || data.end_date || '至今')}</p>
                     <div class="report-hero-tags">${tags}</div>
-                    <div class="mt-3"><button type="button" class="btn btn-sm btn-primary rounded-pill px-3" data-open-export="1"><i class="bi bi-image-fill me-1"></i>导出精美图片 · 朋友圈九图</button></div>
+                    <div class="mt-3"><button type="button" class="btn btn-sm btn-primary rounded-pill px-3" data-open-export="1"><i class="bi bi-image-fill me-1"></i>导出图片</button></div>
                 </div>
                 <div class="report-hero-side">
                     <div class="report-meta">生成时间<br><strong>${formatDate(data.generated_at)}</strong></div>
@@ -1015,6 +1034,10 @@
         const item = chatCalendarState.dailyMap[date];
         const host = document.getElementById('calendarDayDetail');
         if (!item || !host) return;
+        if (document.body.classList.contains('embedded-report') && window.chrome?.webview) {
+            window.chrome.webview.postMessage({ kind: 'day', date, item, best: chatCalendarState.bestDailyByDate[date], total: chatCalendarState.totalCount });
+            return;
+        }
         chatCalendarState.selected = date;
         const dt = parseIsoDate(date);
         const best = chatCalendarState.bestDailyByDate[date];
@@ -1125,7 +1148,7 @@
         }));
         return `
             <section class="report-section glass-section social-section">
-                <div class="section-title"><span class="section-icon">🏆</span><div><h4>好友多维榜单</h4><p>不再堆成一张大表，按消息量、发送、接收、字数和主动度分别展示</p>${scopeNote('除右下角「群聊热度」外，其余五张好友榜单均只统计一对一私聊（不含任何群聊消息）；「文字最多」是双方合计字数而非仅我发的字数。', 'mt-1 mb-0')}</div></div>
+                <div class="section-title"><span class="section-icon">🏆</span><div><h4>好友排行</h4><p>按消息量、收发条数、字数和主动度分别统计</p>${scopeNote('除右下角「群聊热度」外，其余五张好友榜单均只统计一对一私聊（不含任何群聊消息）；「文字最多」是双方合计字数而非仅我发的字数。', 'mt-1 mb-0')}</div></div>
                 <div class="rank-board-grid">
                     ${renderRankBoard('互动最多', '按私聊总消息数排序', activeRanking, '仅一对一私聊 · 数值=我发+对方合计条数')}
                     ${renderRankBoard('我发送最多', '我主动发出的消息最多', sentRanking, '仅一对一私聊 · 数值=仅我发出的私聊条数')}
@@ -1201,10 +1224,10 @@
         const max = Math.max(...weights, 1);
         const min = Math.min(...weights, max);
         const groupLabel = group === 'sent' ? '仅我发出的' : group === 'shared' ? '双方共同私聊的' : '主口径计入范围内的';
-        const scopeText = `${options.scope || `${groupLabel}文本/引用回复经清洗分词（去停用词，超约100万字符均匀抽样）`}。词频为分词次数；点击查原句按原文子串检索，口径见弹窗说明。`;
+        const scopeText = `${options.scope || `${groupLabel}文本/引用回复经清洗分词（去停用词，超约100万字符均匀抽样）`}。词频按分词结果统计，原句按连续文字匹配，两者的数量可能不同。`;
         return `
             <div class="wordcloud-card">
-                <div class="insight-card-head"><div><h5>${escapeHtml(title)}</h5><p>越大代表出现频率越高 · 点击词语查看出现的原句</p>${scopeNote(scopeText, 'insight-scope-note')}</div></div>
+                <div class="insight-card-head"><div><h5>${escapeHtml(title)}</h5><p>字号越大，出现频率越高<span class="screen-hint"> · 点击词语查看原句</span></p>${scopeNote(scopeText, 'insight-scope-note')}</div></div>
                 <div class="wordcloud">
                     ${items.length ? items.map((item, index) => {
                         const weight = Number.isFinite(item.cloudWeight) && item.cloudWeight > 0 ? item.cloudWeight : 1;
@@ -1341,6 +1364,10 @@
     }
 
     function openWordSentences(word, group, cloudTitle) {
+        if (document.body.classList.contains('embedded-report') && window.chrome?.webview) {
+            window.chrome.webview.postMessage({ kind: 'word', word, group, cloudTitle });
+            return;
+        }
         const reportId = window.REPORT_ID;
         if (!reportId || reportId === 'inline') {
             toast('该报告未持久化，无法查询原句', 'warning');
@@ -1516,6 +1543,10 @@
 
     function renderAIAnalysis(ai = {}) {
         if (!ai || Object.keys(ai).length === 0) return '';
+        const reason = ai.error || ai.pattern_analysis?.error;
+        const text = ai.pattern_analysis?.partner_analysis || ai.summary;
+        if (reason || text) return `<section class="report-section ai-block"><h4>AI 点评</h4>
+            <p class="mb-0">${escapeHtml(reason ? '未能生成点评。' + reason : text)}</p></section>`;
         return `
             <section class="report-section ai-block">
                 <h4>AI 分析</h4>
@@ -1735,13 +1766,13 @@
             <section class="report-section">
                 <div class="section-title"><span class="section-icon">🎖️</span><div><h4>群友荣耀榜 · 群昵称优先</h4><p>七种视角看看群里都是谁在发光发热</p>${scopeNote(rankScopeName, 'mt-1 mb-0')}</div></div>
                 <div class="group-rank-grid">
-                    ${renderGroupRankCard('💬 发言条数王', '按正常聊天消息条数排行（不含系统提示）', mr.by_messages, '条', `仅${isMergedGroup ? `合并的 ${mergedCount} 个群` : `「${gi.name}」`}期内条数；不含图片/文字类型限制。${rankScopeName}`)}
-                    ${renderGroupRankCard('✍️ 码字字数王', '谁写的字最多（含标点字符）', mr.by_words, '字', `${scopeWords}。${rankScopeName}`)}
-                    ${renderGroupRankCard('📅 全勤签到王', '发言天数最多的群友', mr.by_active_days, '天', `统计期内有非系统发言的自然日数（最多 ${fmt(bs.active_days)} 天）。${rankScopeName}`)}
-                    ${renderGroupRankCard('🌙 深夜守夜人', '23:00–06:00 发言最多', mr.by_night, '条', '按消息本地时间 23:00–05:59 共 7 个小时汇总条数。' + rankScopeName)}
-                    ${renderGroupRankCard('🌅 早起卷王', '06:00–09:00 发言最多', mr.by_morning, '条', '按消息本地时间 06:00–08:59 共 3 个小时汇总条数。' + rankScopeName)}
-                    ${renderGroupRankCard('🔫 连发机关枪', '单人最长连续发言条数', mr.by_burst, '连发', '同一人相邻两条发言间隔 ≤10 分钟视为连续，统计个人最大连发条数。' + rankScopeName)}
-                    ${renderGroupRankCard('🖼️ 斗图达人', '图片 + 表情包合计最多', mr.sticker_top, '张', '按 message_type 为 image 与 emoji/face 的消息合计条数（不含文件/链接卡片）。' + rankScopeName)}
+                    ${renderGroupRankCard('发言条数王', '按正常聊天消息条数排行（不含系统提示）', mr.by_messages, '条', `仅${isMergedGroup ? `合并的 ${mergedCount} 个群` : `「${gi.name}」`}期内条数；不含图片/文字类型限制。${rankScopeName}`)}
+                    ${renderGroupRankCard('码字字数王', '谁写的字最多（含标点字符）', mr.by_words, '字', `${scopeWords}。${rankScopeName}`)}
+                    ${renderGroupRankCard('全勤签到王', '发言天数最多的群友', mr.by_active_days, '天', `统计期内有非系统发言的自然日数（最多 ${fmt(bs.active_days)} 天）。${rankScopeName}`)}
+                    ${renderGroupRankCard('深夜守夜人', '23:00–06:00 发言最多', mr.by_night, '条', '按消息本地时间 23:00–05:59 共 7 个小时汇总条数。' + rankScopeName)}
+                    ${renderGroupRankCard('早起卷王', '06:00–09:00 发言最多', mr.by_morning, '条', '按消息本地时间 06:00–08:59 共 3 个小时汇总条数。' + rankScopeName)}
+                    ${renderGroupRankCard('连发机关枪', '单人最长连续发言条数', mr.by_burst, '连发', '同一人相邻两条发言间隔 ≤10 分钟视为连续，统计个人最大连发条数。' + rankScopeName)}
+                    ${renderGroupRankCard('斗图达人', '图片 + 表情包合计最多', mr.sticker_top, '张', '按 message_type 为 image 与 emoji/face 的消息合计条数（不含文件/链接卡片）。' + rankScopeName)}
                 </div>
             </section>
 
@@ -1752,7 +1783,7 @@
                         <div class="group-mvp-card">
                             ${renderAvatar(m.avatar, m.name, '', 'sm')}
                             <div style="min-width:0">
-                                <div class="group-mvp-month">👑 ${escapeHtml(m.label)}话事人</div>
+                                <div class="group-mvp-month">${escapeHtml(m.label)}话事人</div>
                                 <div class="group-mvp-name" title="${escapeAttr(m.name)}">${escapeHtml(m.name)}</div>
                                 <div class="group-mvp-meta">${fmt(m.count)} 条 · 占当月 ${m.share_pct}%</div>
                             </div>
@@ -1772,7 +1803,7 @@
             </section>
 
             <section class="report-section glass-section">
-                <div class="section-title"><span class="section-icon">🗓️</span><div><h4>全群聊天热力日历</h4><p>每一天聊得有多热闹（悬停色块看具体条数）</p>${scopeNote(`${scopeMsgs}，按本地日期汇总。`, 'mt-1 mb-0')}</div></div>
+                <div class="section-title"><span class="section-icon">🗓️</span><div><h4>全群聊天热力日历</h4><p>颜色越深，当天消息越多<span class="screen-hint">。将鼠标停在色块上可查看条数。</span></p>${scopeNote(`${scopeMsgs}，按本地日期汇总。`, 'mt-1 mb-0')}</div></div>
                 ${renderGroupCalendarHtml(ta.daily_distribution || {})}
             </section>
 
@@ -1804,7 +1835,7 @@
             </section>
 
             <section class="report-section glass-section">
-                <div class="section-title"><span class="section-icon">☁️</span><div><h4>群聊词云</h4><p>群里大家最爱聊什么</p>${scopeNote('词云仅抽取文本(text)/引用回复(reply)/引用(quote)清洗后的分词（去链接/占位符/停用词，超约100万字符均匀抽样）；点击词语可查看原句。', 'mt-1 mb-0')}</div></div>
+                <div class="section-title"><span class="section-icon">☁️</span><div><h4>群聊词云</h4><p>群里大家最爱聊什么</p>${scopeNote('词云仅抽取文本(text)/引用回复(reply)/引用(quote)清洗后的分词（去链接/占位符/停用词，超约100万字符均匀抽样）。', 'mt-1 mb-0')}</div></div>
                 <div class="row g-3">
                     <div class="col-12">${renderWordCloud('全群高频词云', data.vocabulary?.keywords || [], { group: 'all', scope: '本群全部成员文本/引用回复，清洗分词后的频率' })}</div>
                 </div>

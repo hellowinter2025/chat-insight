@@ -27,7 +27,7 @@ class ImportLogger:
             file_handler.setFormatter(self.formatter)
             
             # 创建logger
-            logger = logging.getLogger(task_id)
+            logger = logging.Logger(task_id)
             logger.setLevel(logging.INFO)
             logger.addHandler(file_handler)
             
@@ -69,6 +69,13 @@ class ImportLogger:
         logger = self.get_logger(task_id)
         logger.error(f"导入出错: {error}")
     
+    def close_task(self, task_id: str):
+        logger = self.loggers.pop(task_id, None)
+        if logger:
+            for handler in list(logger.handlers):
+                logger.removeHandler(handler)
+                handler.close()
+
     def log_system_event(self, event: str, details: str = ""):
         """记录系统事件"""
         system_logger = self._get_system_logger()

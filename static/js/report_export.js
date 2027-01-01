@@ -1872,6 +1872,7 @@
                     if (renderer) renderer(ctx, T, cardMeta, reportData, formatter, images, H);
                 }
             } catch (cardErr) {
+                if (options.strict) throw cardErr;
                 console.error('[ReportExport] 单卡绘制异常已跳过', def.id, cardErr);
                 drawBackground(ctx, T, W, H, 5);
                 drawStandardHeader(ctx, T, W, 0, '卡片异常', def.name, '这一张数据渲染遇到问题，其余卡片不受影响');
@@ -2299,11 +2300,11 @@
                             ${themeFilterHtml}
                         </div>
                         <div>
-                            <label class="ie-field-label" for="iePrivacy">群友昵称与头像（发到群里推荐真实）</label>
+                            <label class="ie-field-label" for="iePrivacy">群友昵称与头像（分享前请核对）</label>
                             <select class="form-select" id="iePrivacy">
                                 <option value="real" ${DEFAULT_OPTIONS.privacy === 'real' ? 'selected' : ''}>真实群昵称 + 真实群友头像（优先群名片）</option>
                                 <option value="initial" ${DEFAULT_OPTIONS.privacy === 'initial' ? 'selected' : ''}>首字色块头像（不加载图片）</option>
-                                <option value="mask" ${DEFAULT_OPTIONS.privacy === 'mask' ? 'selected' : ''}>完全脱敏（群友A / 群友B…）</option>
+                                <option value="mask" ${DEFAULT_OPTIONS.privacy === 'mask' ? 'selected' : ''}>隐藏群友昵称与头像（仍含群名和词云）</option>
                             </select>
                             <p class="ie-scope-desc mb-0 mt-1">名字由后端固定解析：${data.group_info?.platform === 'qq' ? 'QQ群名片/群昵称 ＞ QQ原昵称（不使用好友备注）' : '群名片（群昵称）＞ 微信原昵称（不用备注改动）'}。</p>
                         </div>
@@ -2397,11 +2398,11 @@
                         </div>
                     </div>
                     <div>
-                        <label class="ie-field-label" for="iePrivacy">${isGroup ? '群友昵称与头像（发到群里推荐真实）' : '好友头像与隐私'}</label>
+                        <label class="ie-field-label" for="iePrivacy">${isGroup ? '群友昵称与头像（分享前请核对）' : '好友头像与隐私'}</label>
                         <select class="form-select" id="iePrivacy">
                             <option value="real" ${DEFAULT_OPTIONS.privacy === 'real' ? 'selected' : ''}>${isGroup ? '真实群昵称 + 真实群友头像（优先群名片）' : '真实头像（排行榜默认）'}</option>
                             <option value="initial" ${DEFAULT_OPTIONS.privacy === 'initial' ? 'selected' : ''}>首字色块头像（不加载图片）</option>
-                            <option value="mask" ${DEFAULT_OPTIONS.privacy === 'mask' ? 'selected' : ''}>完全脱敏（群友A / 好友B）</option>
+                            <option value="mask" ${DEFAULT_OPTIONS.privacy === 'mask' ? 'selected' : ''}>隐藏好友昵称与头像（请核对词云与原文）</option>
                         </select>
                         ${isGroup ? `<p class="ie-scope-desc mb-0 mt-1">名字由后端固定解析：${data.group_info?.platform === 'qq' ? 'QQ群名片/群昵称 ＞ QQ原昵称（不使用好友备注）' : '群名片（群昵称）＞ 微信原昵称（不用备注改动）'}；你本人也显示群内昵称。此处“脱敏”会把所有人替换为“群友A、群友B…”。</p>` : ''}
                     </div>
@@ -2707,7 +2708,7 @@
     }
 
     function blockCloneCleanup(doc, bg) {
-        doc.querySelectorAll('.calendar-random-btn, .calendar-detail-close, .img-export-fab, [data-export-hide], .raw-report, .report-hero .btn, #wordSentencesModal, #imgExportModal').forEach(el => { el.style.display = 'none'; });
+        doc.querySelectorAll('.calendar-random-btn, .calendar-detail-close, .screen-hint, .calendar-hint, [data-open-export-water], .img-export-fab, [data-export-hide], .raw-report, .report-hero .btn, #wordSentencesModal, #imgExportModal').forEach(el => { el.style.display = 'none'; });
         doc.querySelectorAll('.table-responsive, .calendar-scroll, .insight-list, .rank-board-list, .wordcloud, .detail-grid').forEach(el => {
             el.style.maxHeight = 'none';
             el.style.height = 'auto';
@@ -3203,7 +3204,7 @@
             const meta = buildMeta(data, DEFAULT_OPTIONS);
             const T = THEMES[DEFAULT_OPTIONS.theme] || THEMES.lavender;
             const pages = await ge.renderPages(data, T, meta);
-            const safeName = slugFilePart((data.group_info?.name || '群聊').slice(0, 24));
+            const safeName = DEFAULT_OPTIONS.privacy === 'mask' ? '群聊' : slugFilePart((data.group_info?.name || '群聊').slice(0, 24));
             (groupExportState.items || []).forEach(it => { try { URL.revokeObjectURL(it.url); } catch (_) {} });
             const items = [];
             const payloadFiles = [];
@@ -3264,7 +3265,7 @@
             const u1Name = data.participants?.user1?.name || data.participants?.user1?.nickname || '';
             const u2Name = data.participants?.user2?.name || data.participants?.user2?.nickname || '';
             const ownerLabel = (data.report_type === 'duo' || u1Name || u2Name)
-                ? `双人报告_${slugFilePart(u1Name || 'A')}_${slugFilePart(u2Name || 'B')}`
+                ? (DEFAULT_OPTIONS.privacy === 'mask' ? '双人报告' : `双人报告_${slugFilePart(u1Name || 'A')}_${slugFilePart(u2Name || 'B')}`)
                 : '我的聊天年报';
 
             let dir = '', folderName = '', allPaths = [];
@@ -3702,10 +3703,11 @@
     window.ReportExporter = {
         buildPieEntries, normalizeTypes, typeColor, TYPE_PALETTE,
         open, openWater, openLongPoster, exportGroupLongPoster, exportGroupPages, exportPersonalToLocal, close, renderCards, getCatalog, THEMES, CARD_DEFS,
-        discoverBlocks, downloadZip, downloadSingle, exportLongImage, scopeNoteForCard
+        discoverBlocks, getGroupExt, buildMeta, captureBlockElement, currentBlockBg, encodeCanvasFast, downloadZip, downloadSingle, exportLongImage, scopeNoteForCard
     };
 
     function boot() {
+        if (document.body.classList.contains('embedded-report')) return;
         mountFab();
         const topBtn = document.getElementById('exportImagesBtn');
         if (topBtn) {

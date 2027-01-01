@@ -4,12 +4,21 @@
 
 > 所有数据、索引、导出图片都保存在你的电脑上；仓库只含源码与文档，不包含任何真实聊天数据、账号、密钥，也不包含任何第三方导出工具。
 
-![Tech](https://img.shields.io/badge/Python-3.8%2B-3776AB?logo=python&logoColor=white)
-![Tech](https://img.shields.io/badge/Flask-2.3-000000?logo=flask&logoColor=white)
+![Tech](https://img.shields.io/badge/Python-3.10%2B-3776AB?logo=python&logoColor=white)
+![Tech](https://img.shields.io/badge/Flask-3.x-000000?logo=flask&logoColor=white)
 ![Tech](https://img.shields.io/badge/SQLite-WAL-003B57?logo=sqlite&logoColor=white)
 ![License](https://img.shields.io/badge/License-MIT-green)
 
 ---
+
+## 选择入口
+
+- **Windows 11 离线安装版**　运行 `dist\ChatInsight-1.0.0-win11-x64-setup.exe`，按中文向导安装后从开始菜单启动。包含 x64 版 Python、.NET、WebView2 和命令行工具。安装和文件导入不依赖系统 Python、.NET 或网络。[安装和数据位置](docs/INSTALL.md) · [构建与验收](docs/PACKAGING.md)
+- **Windows 源码版**　完成下方 Python 环境安装后，双击 [start-desktop.bat](start-desktop.bat)。首次编译需要 .NET 10 或更高版本 SDK 和 NuGet 访问权限。运行时需要 .NET 10 桌面运行时和 WebView2。更新客户端源码后运行 `dotnet build desktop -c Release`。
+- **命令行**　在项目根目录运行 `.\chat-insight.cmd --help`，其他系统运行 `python cli.py --help`。正常命令无需事先启动服务器。[CLI 用法与测试](docs/CLI.md)
+- **浏览器**　运行 `python main.py`。网页服务仍可单独使用。桌面上的统计、配置、导入导出和管理均为 WPF 原生界面。
+
+[界面、文字、架构和数据库评审](docs/WINDOWS.md) 记录了设计依据、功能边界、已复现的问题及验证结果。
 
 ## 重要：本项目配合的两个第三方导出工具
 
@@ -27,7 +36,9 @@
 - 第三方工具的接口或导出格式可能随版本更新而变化；如遇不兼容请先参考对方文档，或在本项目提 Issue。
 - 完整对接细节见 [MOECT_INTEGRATION.md](MOECT_INTEGRATION.md) 与 [QCE_INTEGRATION.md](QCE_INTEGRATION.md)；全部第三方组件与许可清单见 [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md)。
 
-**安装后一键集成**：打开「数据同步与导入」页顶部的「第三方导出工具集成」卡片，点击**自动检测并填入配置**即可定位安装目录（支持环境变量、Windows 卸载注册表、Program Files / `%LOCALAPPDATA%` / 文档 / 桌面 / 下载等常见目录），随后可点「测试连接」确认。
+**桌面配置**　在“设置”中点击“自动检测工具”，核对路径后保存。在“导入与同步”选择平台并测试连接。使用已有 JSON 时可以直接选文件夹导入。
+
+**网页配置**　打开「数据同步与导入」页顶部的「第三方导出工具集成」卡片，点击**自动检测并填入配置**即可定位安装目录（支持环境变量、Windows 卸载注册表、Program Files / `%LOCALAPPDATA%` / 文档 / 桌面 / 下载等常见目录），随后可点「测试连接」确认。
 
 ---
 
@@ -41,7 +52,7 @@
   - **群聊年度报告**：群友荣耀榜（发言/码字/全勤/深夜/早起/连发/斗图）、每月话事人、时段与类型分布、热力日历、高光时刻、词云、潜水团；支持**选择多个群合并为一个虚拟群**统计
 - **群聊合并规则**：同平台最多 20 个群；各群并列统计不分主副，展示名/封面/页脚完整列出所有群名（自适应字号排版，不加「等」）；同一微信/QQ 好友跨群按同一人合并；成员数取快照并集
 - **词云原句检索**：点击任意词查看报告范围内包含它的所有原句，支持分页；合并群报告会标注原句所属群聊
-- **精美图片导出**：11 套主题（9 浅色 + 2 深色）、朋友圈九图 / 全维度套图 / 双人专属卡片 / 群年报 5 张分段长图 / 整幅长图，三种隐私脱敏模式，图片直接写入本地 `导出图片/` 目录
+- **精美图片导出**：11 套主题（9 浅色 + 2 深色）、朋友圈九图 / 全维度套图 / 双人专属卡片 / 群年报 5 张分段长图 / 整幅长图，三种昵称和头像展示模式，图片直接写入本地 `导出图片/` 目录
 - **多群合并可视化**：网页报告新增「合并群聊构成」板块，长图封面与页脚自动标注合并口径
 - **统计与配置**：仪表板图表、关键词分析、用户实名管理、QQ 备注名解析、数据库表浏览、运行日志
 - **JSON 导出**：按联系人聚合跨平台私聊记录导出为结构化 JSON（[规范说明](EXPORT_JSON_USAGE.md)）
@@ -53,7 +64,7 @@
 
 ### 1. 环境要求
 
-- Python 3.8+（建议 3.10+）
+- Python 3.10+（本次以 3.12 验证）
 - Windows 10/11（使用 Moect / QCE 直连时；纯导入、分析、导出功能在 Linux / macOS 同样可用）
 - 现代浏览器（Chrome / Edge 最新版）
 - 按需安装上面的第三方导出工具：微信数据用 [Moect](https://github.com/mofan6/Moect/releases)，QQ 数据用 [QQ Chat Exporter](https://github.com/shuakami/qq-chat-exporter/releases)；只用其中一个平台时可只装对应工具
@@ -86,10 +97,10 @@ cp config.example.json config.json
 
 ```jsonc
 {
-  "database": { "path": "chat_analyzer.db", "max_connections": 20 },
+  "database": { "path": "chat_analyzer.db", "cache_kib": 16384, "max_connections": 20 },
   "memory":   { "max_heap_size": "8GB", "batch_size": 5000, "cache_size": 10000 },
   "parsing":  { "max_workers": 32, "chunk_size": 1000, "encoding_retry_count": 3 },
-  "api":      { "host": "0.0.0.0", "port": 5000, "debug": false },
+  "api":      { "host": "127.0.0.1", "port": 5000, "debug": false },
   "paths": {
     "wechat_data": "",         // 微信导出目录（可选）
     "qq_data": "",             // QQ 导出目录（可选）
@@ -125,7 +136,12 @@ AI 点评的 API Key 在页面「配置管理 → AI 深度分析配置」中填
 
 ```text
 .
-├── main.py                 # 启动入口
+├── desktop/                # WPF 原生客户端和 WebView2 报告视图
+├── packaging/              # 离线安装包、依赖校验与载荷组装
+├── desktop_server.py       # 每个窗口独立的本机 HTTP 服务
+├── cli.py                  # 无界面导入、统计、生成和导出
+├── tests/                  # 合成数据、回归、打印和界面验证
+├── main.py                 # 浏览器入口
 ├── core/                   # 配置、SQLite、日志、通用工具
 ├── parsers/                # Moect / QCE / QQ 解析与客户端
 ├── processors/             # 同步引擎、第三方集成检测、头像、名称解析、JSON 导出、数据库管理
@@ -147,9 +163,9 @@ AI 点评的 API Key 在页面「配置管理 → AI 深度分析配置」中填
 
 ## 数据与隐私
 
-- 所有聊天记录保存在本机 SQLite 数据库，不上传任何服务器；项目无遥测。
+- 默认在本机 SQLite 中处理记录。主动开启 AI 点评时，个人报告发送汇总数字，双人报告发送私聊文本样本。网页导出的远程 AI 上传也需要单独开启。头像服务可能联网请求缩略图。
 - 同步过程**不下载**图片、语音、视频、文件等媒体内容，只读取文本与元数据；头像仅保存地址或在展示时按需缓存小图。
-- 报告与图片导出内置隐私脱敏模式（真实群昵称 / 首字色块 / 完全脱敏）。
+- 图片可隐藏成员昵称和头像。群名、关键词及原句仍可能识别个人，PDF 和 JSON 也会保留原始信息，分享前请检查。
 - `.gitignore` 已排除全部运行期数据：`*.db*`、`data/`、`exports/`、`导出图片/`、`logs/`、`backups/`、`config.json`、`ai_config.json`、`*.log` 等。**请勿把数据库、配置或导出文件提交到公开仓库。**
 
 ---

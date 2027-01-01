@@ -83,8 +83,9 @@
                     <input class="form-control form-control-sm" type="number" id="qce-port-input" value="{{ app_config.paths.qce_port }}">
                 </div>
                 <div class="col-7">
-                    <label class="form-label" for="qce-token-input">QCE Token（留空自动读取）</label>
-                    <input class="form-control form-control-sm" type="password" id="qce-token-input" value="{{ app_config.paths.qce_token }}" placeholder="自动读取 security.json">
+                    <label class="form-label" for="qce-token-input">QCE 令牌</label>
+                    <input class="form-control form-control-sm" type="password" id="qce-token-input" autocomplete="new-password" placeholder="{{ '已配置，留空沿用' if app_config.paths.has_qce_token else '自动读取 security.json' }}">
+                    <label class="form-text"><input type="checkbox" id="qce-token-clear"> 清除已保存的令牌，恢复自动读取</label>
                 </div>
             </div>
             <label class="form-label" for="qq-path">QQ 本地导出文件夹（备用导入）</label>

@@ -1,0 +1,18 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <PropertyGroup>
+    <OutputType>WinExe</OutputType>
+    <TargetFramework>net10.0-windows</TargetFramework>
+    <UseWPF>true</UseWPF>
+    <Version>1.0.0</Version>
+    <Product>Chat Insight</Product>
+    <AssemblyTitle>Chat Insight</AssemblyTitle>
+    <Nullable>enable</Nullable>
+    <ImplicitUsings>enable</ImplicitUsings>
+    <ApplicationIcon>../static/images/app-icon.ico</ApplicationIcon>
+  </PropertyGroup>
+  <ItemGroup>
+    <Compile Include="../tests/DesktopSmoke.cs" Link="DesktopSmoke.cs" Condition="'$(UiSmoke)' == 'true'" />
+    <PackageReference Include="Microsoft.Web.WebView2" Version="1.0.4402.50" />
+    <Resource Include="../static/images/app-icon-192.png" Link="icon.png" />
+  </ItemGroup>
+</Project>

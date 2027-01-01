@@ -1,6 +1,6 @@
 # Chat Insight 架构设计文档
 
-> 适用版本：Chat Insight v2.2（单仓源码，运行数据不入库）
+> 桌面架构、交互和验证细节见 [Windows 客户端评审](WINDOWS.md)，命令行见 [CLI](CLI.md)。
 > 面向读者：维护者、贡献者、二次开发者
 > 配套文档：[README.md](../README.md)、[MOECT_INTEGRATION.md](../MOECT_INTEGRATION.md)、[QCE_INTEGRATION.md](../QCE_INTEGRATION.md)、[EXPORT_JSON_USAGE.md](../EXPORT_JSON_USAGE.md)
 
@@ -40,10 +40,10 @@ Chat Insight 只负责聊天记录的本地入库、统计分析与报告导出�
 
 | 层次 | 选型 |
 |---|---|
-| 后端 | Python 3.8+、Flask 2.3.3（应用工厂 + 蓝图 `web/ai_routes.py`） |
-| 数据存储 | SQLite（WAL 模式、表达式/覆盖索引、`sqlite3` 直连；保留 Flask-SQLAlchemy 依赖但模型层未使用） |
+| 后端 | Python 3.10+、Flask 3.x，入口为 `web/app.py` |
+| 数据存储 | SQLite（WAL 模式、表达式/覆盖索引、`sqlite3` 直连） |
 | 文本分析 | jieba 分词（独立进程池 Worker）、正则清洗、自定义词云统计 |
-| 数值/表格 | pandas / numpy / matplotlib（部分统计与历史模块依赖，requirements 中保留） |
+| Windows | .NET 10 WPF，系统 Fluent 主题，WebView2 报告视图 |
 | AI 分析 | OpenAI 兼容 Chat Completions 接口（默认 NVIDIA 托管端点，可配置 Base URL / 模型 / API Key） |
 | 前端 | 原生 ES2017+ JavaScript（无打包步骤）、Jinja2 模板、Bootstrap 5.3.3、Bootstrap Icons 1.11.3、Chart.js、html2canvas、JSZip |
 | 图片导出 | 浏览器 Canvas 原生绘制（1080px 宽基准）+ 前端编码 JPG/PNG + 后端 Base64 落盘到本地目录 |
@@ -127,7 +127,7 @@ sequenceDiagram
     C->>F: GET /api/reports/<id> → 渲染网页报告
     C->>E: 打开导出弹窗 → Canvas 绘制卡片/长图
     E->>F: POST /api/group|personal/report/export-images（base64）
-    F->>FS: 写入 导出图片/群聊年报|个人年报/<名称>_<起>_<止>/
+    F->>FS: 写入 导出图片/群聊年报|个人年报/<名称>_<起>_<止>_<随机后缀>/
 ```
 
 ---
@@ -135,7 +135,11 @@ sequenceDiagram
 ## 4. 目录结构
 
 ```text
-Analyze/
+ChatInsight/
+├── desktop/                    # WPF 原生窗口、页面及 HTTP 客户端
+├── desktop_server.py           # 本机随机端口与会话请求头
+├── cli.py                      # 命令行入口
+├── tests/                      # 离线回归与浏览器、桌面测试
 ├── main.py                     # 单进程入口：加载配置 → 初始化数据库/预热 → 启动 Flask
 ├── requirements.txt            # Python 依赖
 ├── start.bat / start.sh / start_system.bat  # 一键启动脚本
@@ -147,6 +151,7 @@ Analyze/
 ├── EXPORT_JSON_USAGE.md        # 按联系人导出 JSON 的字段规范
 ├── core/                       # 基础设施：配置、SQLite、日志、通用工具
 │   ├── config.py               # 配置加载（config.json + 默认值合并）
+│   ├── cache.py / sqlite_options.py  # 查询缓存和 SQLite 页缓存预算
 │   ├── database.py             # 建表、索引、连接工厂（WAL/PRAGMA）
 │   ├── logger.py               # 导入/运行日志（logs/）
 │   └── utils.py                # 编码检测、文件哈希、时间/文本工具
@@ -182,10 +187,11 @@ Analyze/
 ├── reports/                    # 统一报告与存储
 │   ├── models.py               # 报告数据模型定义
 │   ├── generator.py            # 个人/双人统一生成流水线（进度、并发、口径过滤）
+│   ├── images.py / render.py   # 图片校验、落盘和无界面导出
 │   ├── storage.py              # reports / report_exports 表读写与列表
 │   └── word_context.py         # 词云词 → 原句检索（跨群合并标注所属群）
 ├── utils/                      # 运行时辅助
-│   ├── config.py               # 轻量配置读取
+│   ├── config.py               # 兼容旧导入，转发至 core.config
 │   ├── memory_manager.py       # 内存上限控制
 │   ├── progress_tracker.py     # 任务进度（轮询）
 │   ├── thread_pool.py          # 线程池
@@ -220,15 +226,11 @@ Analyze/
    - 启动两个 **daemon 预热线程**（不阻塞首屏）：
      - 5 秒后：`backfill_user_avatar_urls()` + `prewarm_avatar_cache(workers=8)`；
      - 3 秒后：`warmup_keyword_pool()` 预热 jieba 分词进程池。
-4. `app.run(host, port, debug, threaded=True)` 启动 Flask 开发服务器（默认 `0.0.0.0:5000`）。
+4. `app.run(host, port, debug, threaded=True)` 启动 Flask 开发服务器（默认 `127.0.0.1:5000`）。
 
 ### 5.2 运行时缓存与失效
 
-`web/app.py` 内置一个进程级 TTL 响应缓存：
-
-- 键为 `(cache_epoch, key)`；条目超过 TTL 即失效；条目数 > 256 时整体清空。
-- `@app.after_request` 钩子：任何成功的 `POST/PUT/PATCH/DELETE`（除 `/api/parse/qq-remark`）都会 `bump_cache_epoch()`，让所有缓存瞬间失效。
-- 后台同步、报告生成完成后也会主动 `bump_cache_epoch()`。
+查询结果使用 `core/cache.py`。Web 响应上限为 128 项，采用单调时钟和 LRU 淘汰。头像目录和本人标识分别使用单项缓存。每个缓存用一条长连接检查 SQLite `PRAGMA data_version`，其他进程或连接提交的数据变动会让下次读取重新计算。查询期间如果发生清空，旧结果不会写回新一代缓存。手动刷新、导入和同步也会主动清空响应缓存。
 
 ### 5.3 SQLite 连接策略
 
@@ -237,7 +239,7 @@ Analyze/
 | `journal_mode` | `WAL` | 读写并发，页面查询不被同步写阻塞 |
 | `synchronous` | `NORMAL` | 兼顾性能与安全 |
 | `busy_timeout` | 30000 ms | 长事务/批量写入时等待而非报错 |
-| `cache_size` | `-262144`（≈256MB） | 提高热数据命中 |
+| `cache_size` | 默认 `-16384`（16 MiB） | 通过 database.cache_kib 调整主要读写连接的建议页缓存 |
 | `mmap_size` | 1 GiB | 加速只读扫描 |
 | `temp_store` | `MEMORY` | 临时表/排序走内存 |
 | `wal_autocheckpoint` | 20000 页 | 控制 WAL 体积 |
@@ -658,7 +660,7 @@ flowchart LR
 | GET | `/api/export/group-candidates` | 群聊导出候选 |
 | POST | `/api/export/json` | 批量/单人生成 JSON 文件；可选远程上传 |
 | GET | `/api/export/progress/<task_id>` | JSON 导出进度 |
-| POST | `/api/group/report/export-images` | 群聊年报长图（base64）写入 `导出图片/群聊年报/<名称>_<起>_<止>/` |
+| POST | `/api/group/report/export-images` | 群聊年报长图（base64）写入 `导出图片/群聊年报/<名称>_<起>_<止>_<随机后缀>/` |
 | POST | `/api/personal/report/export-images` | 个人/双人图片写入 `导出图片/个人年报/...`（支持分批追加、清理旧图） |
 | POST | `/api/group/report/open-export-folder` | 在资源管理器打开导出目录（仅允许上述两个根目录内的路径） |
 | GET | `/api/database/tables` | 数据库表清单 |
@@ -717,8 +719,8 @@ flowchart LR
     C3 --> ENC
     ENC --> P1["个人/双人：分批 POST<br/>/api/personal/report/export-images"]
     ENC --> P2["群聊：一次性 POST<br/>/api/group/report/export-images"]
-    P1 --> D["导出图片/个人年报/<名>_<起>_<止>/"]
-    P2 --> D2["导出图片/群聊年报/<群名>_<起>_<止>/"]
+    P1 --> D["导出图片/个人年报/<名>_<起>_<止>_<随机后缀>/"]
+    P2 --> D2["导出图片/群聊年报/<群名>_<起>_<止>_<随机后缀>/"]
 ```
 
 - 绘制全部在浏览器 Canvas 上进行（`devicePixelRatio` 适配，1080px 设计宽），不依赖后端图像库；后端只负责落盘。
@@ -741,7 +743,7 @@ flowchart LR
 | `parsing.max_workers` | CPU×4（上限 32） | 解析/同步并发线程 |
 | `parsing.chunk_size` | `1000` | 分块大小 |
 | `parsing.encoding_retry_count` | `3` | 编码探测重试 |
-| `api.host` / `api.port` | `0.0.0.0` / `5000` | 监听地址与端口 |
+| `api.host` / `api.port` | `127.0.0.1` / `5000` | 监听地址与端口 |
 | `api.debug` | `false` | Flask 调试模式 |
 | `paths.wechat_data` | `''` | 微信导出目录（备用） |
 | `paths.qq_data` | `''` | QQ 导出目录（备用） |
@@ -773,7 +775,7 @@ AI 配置保存在 `ai_config.json`（`api_key` / `model` / `base_url`），同�
    - 导出图片提供三种隐私模式（真实群昵称+头像 / 首字色块 / 完全脱敏代号），可一键脱敏；
 4. **公开仓库的数据隔离**：`.gitignore` 排除所有运行期数据：`*.db*`、`data/`、`exports/`、`导出图片/`、`logs/`、`backups/`、`config.json`、`ai_config.json`、`*.log`、`*.rar` 等；仓库中不含任何真实聊天记录、姓名、账号、路径、令牌。
 5. **密钥安全**：AI Key、QCE Token、远程上传 Token 只保存在本机配置或浏览器输入框，`GET /api/ai/config` 只返回是否已配置；前后端代码中不硬编码任何密钥或个人路径。
-6. **本地接口**：默认监听 `0.0.0.0:5000`，仅面向可信局域网；如需公网访问请自行加反向代理与鉴权。危险操作（清空数据库）需前端二次确认。
+6. **本地接口**：默认监听 `127.0.0.1:5000`，默认仅本机访问；如需公网访问请自行加反向代理与鉴权。危险操作（清空数据库）需前端二次确认。
 
 ---
 

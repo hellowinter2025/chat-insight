@@ -1,9 +1,12 @@
 
 from flask import Flask, render_template, request, jsonify, send_file, send_from_directory, redirect, Response
-import base64
+from uuid import uuid4
+from core.cache import QueryCache
+from reports.images import images_root as _export_images_root, safe_part as _safe_export_part, write_images as _write_export_images
 import os
-import re
 import sqlite3
+from contextlib import closing
+from core.sqlite_options import configure_cache
 import time
 import threading
 import bz2
@@ -45,7 +48,7 @@ from core.logger import import_logger
 project_root = Path(__file__).parent.parent
 template_dir = project_root / 'templates'
 static_dir = project_root / 'static'
-logs_dir = project_root / 'logs'
+logs_dir = Path('logs').resolve()
 
 app = Flask(__name__, template_folder=str(template_dir), static_folder=str(static_dir))
 app.config['TEMPLATES_AUTO_RELOAD'] = True
@@ -53,39 +56,15 @@ app.config['SEND_FILE_MAX_AGE_DEFAULT'] = 0
 global_progress = {}
 global_progress_lock = threading.Lock()
 
-# 进程内 TTL 响应缓存：数据写入或后台同步完成时整体失效，热查询毫秒级返回
-_response_cache = {}
-_response_cache_lock = threading.Lock()
-_cache_epoch = [time.time()]
+_response_cache = QueryCache()
 
 
 def bump_cache_epoch():
-    with _response_cache_lock:
-        _cache_epoch[0] = time.time()
-        _response_cache.clear()
-
-
-@app.after_request
-def _invalidate_on_write(response):
-    if request.method in ('POST', 'PUT', 'PATCH', 'DELETE') and response.status_code < 400:
-        if request.path not in ('/api/parse/qq-remark',):
-            bump_cache_epoch()
-    return response
+    _response_cache.clear()
 
 
 def cached_value(key, ttl, producer):
-    now = time.time()
-    full_key = (_cache_epoch[0], key)
-    with _response_cache_lock:
-        hit = _response_cache.get(full_key)
-        if hit and now - hit[0] < ttl:
-            return hit[1]
-    value = producer()
-    with _response_cache_lock:
-        if len(_response_cache) > 256:
-            _response_cache.clear()
-        _response_cache[full_key] = (now, value)
-    return value
+    return _response_cache.get(key, ttl, producer, config.get('database.path'))
 
 
 def _warm_avatar_cache_in_background():
@@ -126,7 +105,7 @@ def app_config_payload():
             'moect_export': config.get('paths.moect_export', ''),
             'qce_dir': config.get('paths.qce_dir', ''),
             'qce_port': config.get('paths.qce_port', 40653),
-            'qce_token': config.get('paths.qce_token', '')
+            'has_qce_token': bool(config.get('paths.qce_token'))
         },
         'memory': config.get('memory', {}),
         'parsing': config.get('parsing', {})
@@ -138,7 +117,7 @@ def db_connect():
     conn.execute('PRAGMA busy_timeout=30000')
     conn.execute('PRAGMA synchronous=NORMAL')
     conn.execute('PRAGMA temp_store=MEMORY')
-    conn.execute('PRAGMA cache_size=-262144')
+    configure_cache(conn)
     conn.execute('PRAGMA mmap_size=1073741824')
     return conn
 
@@ -175,8 +154,16 @@ def analytics_page():
 
 @app.route('/annual')
 def annual_page():
+    with closing(db_connect()) as conn:
+        bounds = conn.execute("SELECT substr(MIN(timestamp),1,4), substr(MAX(timestamp),1,4) FROM chat_messages").fetchone()
     current_year = datetime.now().year
-    return render_template('annual.html', active_page='annual', app_config=app_config_payload(), current_year=current_year, years=list(range(current_year, current_year - 6, -1)))
+    if all(year and year.isdigit() for year in bounds):
+        first, latest = map(int, bounds)
+    else:
+        first, latest = current_year - 5, current_year
+    years = list(range(max(latest, current_year), min(first, current_year - 5) - 1, -1))
+    return render_template('annual.html', active_page='annual', app_config=app_config_payload(),
+                           current_year=latest, years=years)
 
 
 @app.route('/config')
@@ -201,7 +188,7 @@ def report_center():
 
 @app.route('/report-view/<report_id>')
 def report_view(report_id):
-    return render_template('report_view.html', active_page='report-center', app_config=app_config_payload(), report_id=report_id)
+    return render_template('report_view.html', active_page='report-center', app_config={}, report_id=report_id, embedded=request.args.get('embedded') == '1')
 
 
 @app.route('/logs')
@@ -216,20 +203,29 @@ def api_test():
 
 @app.route('/api/refresh')
 def api_refresh():
+    bump_cache_epoch()
     return jsonify({'status': 'success', 'message': '数据已刷新', 'timestamp': datetime.now().isoformat()})
 
 
 @app.route('/api/config/paths', methods=['POST'])
 def api_save_paths():
     data = request.get_json() or {}
-    changed = False
-    for key in ('wechat_data', 'qq_data', 'moect_mcp', 'moect_export', 'qce_dir', 'qce_port', 'qce_token'):
-        if key in data:
-            value = int(data.get(key) or 40653) if key == 'qce_port' else (data.get(key) or '')
-            config.config.setdefault('paths', {})[key] = value
-            changed = True
-    if changed:
-        config.save_config()
+    fields = ('wechat_data', 'qq_data', 'moect_mcp', 'moect_export', 'qce_dir', 'qce_token')
+    changes = {key: data[key] or '' for key in fields if key in data}
+    if 'qce_port' in data:
+        try:
+            port = int(str(data['qce_port']))
+            if not 1 <= port <= 65535:
+                raise ValueError
+        except (TypeError, ValueError):
+            return jsonify(status='error', message='QCE 端口范围为 1–65535'), 400
+        changes['qce_port'] = port
+    if changes:
+        try:
+            config.save_config({'paths': changes})
+        except OSError as exc:
+            return jsonify(status='error', message=f'无法保存配置文件，请检查写入权限。{exc}'), 500
+        bump_cache_epoch()
     return jsonify({'status': 'success', 'message': '路径配置已保存', 'paths': app_config_payload()['paths']})
 
 
@@ -250,7 +246,12 @@ def api_integrations_detect():
         platforms = [single] if single else None
     apply = bool(data.get('apply', True))
     overwrite = bool(data.get('overwrite', False))
-    result = detect_and_apply(platforms=platforms, apply=apply, overwrite=overwrite)
+    try:
+        result = detect_and_apply(platforms=platforms, apply=apply, overwrite=overwrite)
+    except OSError as exc:
+        return jsonify(status='error', message=f'检测或保存配置失败。{exc}'), 500
+    if result.get('changed'):
+        bump_cache_epoch()
     result['paths'] = app_config_payload()['paths']
     return jsonify(result)
 
@@ -287,8 +288,17 @@ def api_save_ai_config():
     return jsonify({'status': 'success' if ok else 'error', 'message': 'AI 配置已保存' if ok else '保存失败'})
 
 
+def _start_task(task_id, run):
+    with global_progress_lock:
+        global_progress[task_id] = {'status': 'running', 'message': '正在准备', 'percentage': 0}
+        finished = [k for k, v in global_progress.items() if v['status'] in ('completed', 'error')]
+        for key in finished[:-100]:
+            del global_progress[key]
+    threading.Thread(target=run, daemon=True).start()
+
+
 def start_import_task(platform, folder_path):
-    task_id = f"{platform}_import_{int(time.time())}"
+    task_id = f"{platform}_import_{uuid4().hex}"
 
     def progress_callback(message, percentage, total_files):
         with global_progress_lock:
@@ -301,10 +311,16 @@ def start_import_task(platform, folder_path):
             import_logger.log_import_start(task_id, platform.upper(), folder_path)
             start_time = time.time()
             results = parser.parse_qq_folder(folder_path, progress_callback) if platform == 'qq' else parser.parse_wechat_folder(folder_path, progress_callback)
+            if not results:
+                raise ValueError('目录中没有找到可导入的聊天记录 JSON 文件')
             duration = time.time() - start_time
             successful = [r for r in results if r.get('status') == 'success']
             failed = [r for r in results if r.get('status') == 'error']
+            if not successful:
+                raise ValueError(f"没有成功导入的文件，请检查格式。{results[0].get('error') or ''}")
             total_messages = sum(r.get('messages_imported', 0) for r in successful)
+            for error in failed:
+                import_logger.log_import_error(task_id, f"{error.get('filename')}: {error.get('error')}")
             stats = {'duration': duration, 'imported_files': len(successful), 'failed_files': len(failed), 'total_messages': total_messages, 'average_speed': total_messages / duration if duration > 0 else 0}
             bump_cache_epoch()
             with global_progress_lock:
@@ -314,8 +330,10 @@ def start_import_task(platform, folder_path):
             with global_progress_lock:
                 global_progress[task_id] = {'status': 'error', 'message': str(exc)}
             import_logger.log_import_error(task_id, str(exc))
+        finally:
+            import_logger.close_task(task_id)
 
-    threading.Thread(target=run, daemon=True).start()
+    _start_task(task_id, run)
     return task_id
 
 
@@ -323,7 +341,7 @@ def start_import_task(platform, folder_path):
 def api_import_qq():
     data = request.get_json() or {}
     folder_path = data.get('folder_path', '')
-    if not folder_path or not os.path.exists(folder_path):
+    if not folder_path or not os.path.isdir(folder_path):
         return jsonify({'status': 'error', 'message': '文件夹路径不存在'}), 400
     return jsonify({'status': 'started', 'task_id': start_import_task('qq', folder_path)})
 
@@ -332,7 +350,7 @@ def api_import_qq():
 def api_import_wechat():
     data = request.get_json() or {}
     folder_path = data.get('folder_path', '')
-    if not folder_path or not os.path.exists(folder_path):
+    if not folder_path or not os.path.isdir(folder_path):
         return jsonify({'status': 'error', 'message': '文件夹路径不存在'}), 400
     return jsonify({'status': 'started', 'task_id': start_import_task('wechat', folder_path)})
 
@@ -351,7 +369,7 @@ def api_moect_status():
         info['exports_error'] = str(exc)
     try:
         def _local_wx():
-            with db_connect() as conn:
+            with closing(db_connect()) as conn:
                 return {
                     'wechat_messages': conn.execute("SELECT COUNT(*) FROM chat_messages WHERE platform='wechat'").fetchone()[0],
                     'wechat_sessions': conn.execute("SELECT COUNT(*) FROM users WHERE platform='wechat'").fetchone()[0],
@@ -391,7 +409,7 @@ def api_moect_conversations():
 
     try:
         def _local_wechat_map():
-            with db_connect() as conn:
+            with closing(db_connect()) as conn:
                 # 分开聚合再映射，避免 users × chat_messages 大表关联
                 aggregates = conn.execute('''
                     SELECT user_id, COUNT(*), MAX(timestamp)
@@ -411,6 +429,7 @@ def api_moect_conversations():
     except Exception:  # noqa: BLE001
         local = {}
 
+    conversations = [dict(item) for item in conversations]
     for item in conversations:
         info = local.get(item['session_id']) or {}
         item['local_messages'] = info.get('messages', 0)
@@ -424,7 +443,7 @@ def api_moect_sync():
     data = request.get_json() or {}
     session_ids = data.get('session_ids') or None
     incremental = bool(data.get('incremental', True))
-    task_id = f"moect_sync_{int(time.time())}"
+    task_id = f"moect_sync_{uuid4().hex}"
 
     def progress_callback(message, percentage, total_files):
         with global_progress_lock:
@@ -450,7 +469,7 @@ def api_moect_sync():
             with global_progress_lock:
                 global_progress[task_id] = {'status': 'error', 'message': str(exc)}
 
-    threading.Thread(target=run, daemon=True).start()
+    _start_task(task_id, run)
     return jsonify({'status': 'started', 'task_id': task_id})
 
 
@@ -485,7 +504,7 @@ def api_import_progress(task_id):
 def api_import_history():
     try:
         def _build():
-            with db_connect() as conn:
+            with closing(db_connect()) as conn:
                 rows = conn.execute('''
                     SELECT import_time, platform, file_name, message_count, status
                     FROM import_history
@@ -521,7 +540,7 @@ def api_import_history():
 def api_basic_stats():
     try:
         def _build():
-            with db_connect() as conn:
+            with closing(db_connect()) as conn:
                 total_messages, text_messages = conn.execute(
                     "SELECT COUNT(*), SUM(CASE WHEN message_type = 'text' OR message_type IS NULL THEN 1 ELSE 0 END) "
                     "FROM chat_messages INDEXED BY idx_messages_type_only"
@@ -532,9 +551,14 @@ def api_basic_stats():
                 active_days = conn.execute(
                     'SELECT COUNT(DISTINCT substr(timestamp, 1, 10)) FROM chat_messages'
                 ).fetchone()[0]
+                first_date, last_date = conn.execute(
+                    "SELECT (SELECT substr(MIN(timestamp),1,10) FROM chat_messages), "
+                    "(SELECT substr(MAX(timestamp),1,10) FROM chat_messages)"
+                ).fetchone()
             return {
                 'total_messages': total_messages or 0, 'total_users': total_users or 0,
                 'active_days': active_days or 0, 'text_messages': int(text_messages or 0),
+                'first_date': first_date, 'last_date': last_date,
             }
         return jsonify(cached_value('stats_basic', 300, _build))
     except Exception as exc:
@@ -547,7 +571,7 @@ def api_stats_ranking():
         limit = max(1, min(int(request.args.get('limit', 20)), 500))
 
         def _build():
-            with db_connect() as conn:
+            with closing(db_connect()) as conn:
                 rows = conn.execute('''
                     WITH agg AS (
                         SELECT user_id, COUNT(*) AS cnt,
@@ -577,7 +601,7 @@ def api_stats_ranking():
 def api_type_distribution():
     try:
         def _build():
-            with db_connect() as conn:
+            with closing(db_connect()) as conn:
                 rows = conn.execute(
                     "SELECT COALESCE(message_type, 'text') AS t, COUNT(*) FROM chat_messages GROUP BY t ORDER BY COUNT(*) DESC"
                 ).fetchall()
@@ -591,7 +615,7 @@ def api_type_distribution():
 def api_platform_distribution():
     try:
         def _build():
-            with db_connect() as conn:
+            with closing(db_connect()) as conn:
                 rows = conn.execute(
                     'SELECT platform, COUNT(*) FROM chat_messages GROUP BY platform ORDER BY COUNT(*) DESC'
                 ).fetchall()
@@ -605,7 +629,7 @@ def api_platform_distribution():
 def api_hourly_pattern():
     try:
         def _build():
-            with db_connect() as conn:
+            with closing(db_connect()) as conn:
                 rows = conn.execute(
                     'SELECT CAST(substr(timestamp, 12, 2) AS INTEGER) AS hour, COUNT(*) '
                     'FROM chat_messages INDEXED BY idx_messages_hour_expr '
@@ -625,7 +649,7 @@ def api_hourly_pattern():
 def api_weekly_pattern():
     try:
         def _build():
-            with db_connect() as conn:
+            with closing(db_connect()) as conn:
                 rows = conn.execute(
                     "SELECT CAST(strftime('%w', timestamp) AS INTEGER) AS weekday, COUNT(*) "
                     "FROM chat_messages INDEXED BY idx_messages_weekday_cov GROUP BY weekday"
@@ -664,7 +688,7 @@ def api_annual_stats():
         def _build():
             start = f'{year}-01-01'
             end = f'{year_int + 1}-01-01'
-            with db_connect() as conn:
+            with closing(db_connect()) as conn:
                 # 单次范围扫描（走 idx_messages_ts_user 覆盖索引）同时算出 4 个指标和月度分布
                 rows = conn.execute(
                     "SELECT substr(timestamp, 6, 2) AS mon, COUNT(*), COUNT(DISTINCT user_id) "
@@ -679,7 +703,7 @@ def api_annual_stats():
                 ).fetchone()[0]
             total_messages = sum(r[1] for r in rows)
             # 跨月去重活跃用户另算一次（仅当年索引范围，毫秒级）
-            with db_connect() as conn:
+            with closing(db_connect()) as conn:
                 active_users = conn.execute(
                     'SELECT COUNT(DISTINCT user_id) FROM chat_messages WHERE timestamp >= ? AND timestamp < ?',
                     (start, end)
@@ -701,7 +725,7 @@ def api_generate_statistics():
         start_date = data.get('start_date')
         end_date = data.get('end_date')
         use_ai = data.get('use_ai', False)
-        task_id = f"stats_report_{int(time.time())}"
+        task_id = f"stats_report_{uuid4().hex}"
 
         def run():
             try:
@@ -717,7 +741,7 @@ def api_generate_statistics():
                 with global_progress_lock:
                     global_progress[task_id] = {'status': 'error', 'message': str(exc)}
 
-        threading.Thread(target=run, daemon=True).start()
+        _start_task(task_id, run)
         return jsonify({'status': 'started', 'task_id': task_id})
     except Exception as exc:
         return jsonify({'status': 'error', 'message': str(exc)}), 500
@@ -741,6 +765,27 @@ def api_get_duo_candidates():
         return jsonify({'status': 'success', 'candidates': cands})
     except Exception as exc:
         return jsonify({'status': 'error', 'message': str(exc)}), 500
+
+
+@app.before_request
+def _validate_report_dates():
+    if request.method != 'POST' or request.endpoint not in {
+        'api_generate_report', 'api_generate_duo_report', 'api_generate_group_report'
+    }:
+        return
+    data = request.get_json(silent=True)
+    if isinstance(data, dict):
+        start, end = data.get('start_date'), data.get('end_date')
+        if not start and not end and request.endpoint == 'api_generate_duo_report':
+            return
+        try:
+            if (datetime.strptime(start, '%Y-%m-%d') <= datetime.strptime(end, '%Y-%m-%d')
+                    and len(start) == len(end) == 10 and end < '9999-12-31'):
+                return
+        except (ValueError, TypeError):
+            pass
+    msg = '请填写有效日期，开始日期不能晚于结束日期'
+    return jsonify(status='error', message=msg, error=msg), 400
 
 
 @app.route('/api/duo/report', methods=['POST'])
@@ -845,50 +890,6 @@ def api_generate_group_report():
         return jsonify({'status': 'error', 'message': logger_err}), 500
 
 
-def _export_images_root(subdir: str) -> Path:
-    return Path(__file__).resolve().parent.parent.parent / '导出图片' / subdir
-
-
-def _safe_export_part(s: str, fallback: str = '未命名') -> str:
-    v = re.sub(r'[\\/:*?"<>|\r\n\t]+', '_', str(s or '')).strip(' ._')
-    return v[:60] or fallback
-
-
-def _write_export_images(subdir: str, folder_name: str, files, clean: bool = True):
-    """把 base64 图片写入 导出图片/<subdir>/<folder_name>/；clean=True 时先清理该子目录内旧的图片避免残留。"""
-    root = _export_images_root(subdir)
-    out_dir = root / _safe_export_part(folder_name, 'report')
-    out_dir.mkdir(parents=True, exist_ok=True)
-    if clean:
-        for old in out_dir.iterdir():
-            if old.is_file() and old.suffix.lower() in ('.jpg', '.jpeg', '.png'):
-                try:
-                    old.unlink()
-                except OSError:
-                    pass
-
-    saved = []
-    for idx, item in enumerate(files or [], 1):
-        if not isinstance(item, dict):
-            continue
-        raw = str(item.get('data') or '')
-        if raw.startswith('data:') and ',' in raw:
-            raw = raw.split(',', 1)[1]
-        try:
-            blob = base64.b64decode(raw)
-        except Exception:
-            continue
-        if not blob:
-            continue
-        fn = _safe_export_part(item.get('filename') or f'{idx:02d}.jpg', f'{idx:02d}.jpg')
-        if not re.search(r'\.(jpg|jpeg|png)$', fn, re.I):
-            fn += '.jpg'
-        target = out_dir / fn
-        target.write_bytes(blob)
-        saved.append(str(target))
-    return out_dir, saved
-
-
 @app.route('/api/group/report/export-images', methods=['POST'])
 def api_group_report_export_images():
     """把前端绘制好的群年报长图（base64）由 Python 直接写入本地导出目录，方便直接发群。"""
@@ -906,6 +907,8 @@ def api_group_report_export_images():
         if not saved:
             return jsonify({'status': 'error', 'message': '图片数据无效，未写入任何文件'}), 400
         return jsonify({'status': 'success', 'dir': str(out_dir), 'files': saved, 'count': len(saved)})
+    except ValueError as exc:
+        return jsonify({'status': 'error', 'message': str(exc), 'error': str(exc)}), 400
     except Exception as exc:
         return jsonify({'status': 'error', 'message': str(exc)}), 500
 
@@ -936,6 +939,8 @@ def api_personal_report_export_images():
             'files': saved,
             'count': len(saved),
         })
+    except ValueError as exc:
+        return jsonify({'status': 'error', 'message': str(exc), 'error': str(exc)}), 400
     except Exception as exc:
         return jsonify({'status': 'error', 'message': str(exc)}), 500
 
@@ -976,7 +981,7 @@ def api_group_member_avatar(token):
 def api_get_users():
     try:
         def _build():
-            with db_connect() as conn:
+            with closing(db_connect()) as conn:
                 agg_rows = conn.execute(
                     "SELECT user_id, COUNT(*), MAX(CASE WHEN chat_type = 'group' THEN 1 ELSE 0 END) "
                     "FROM chat_messages GROUP BY user_id"
@@ -1021,8 +1026,9 @@ def api_update_user(user_id):
         real_name = (request.get_json() or {}).get('real_name')
         if not real_name:
             return jsonify({'status': 'error', 'message': '缺少实名参数'}), 400
-        with db_connect() as conn:
-            conn.execute('UPDATE users SET real_name = ? WHERE id = ?', (real_name, user_id))
+        with closing(db_connect()) as conn:
+            if not conn.execute('UPDATE users SET real_name = ? WHERE id = ?', (real_name, user_id)).rowcount:
+                return jsonify(status='error', message='联系人不存在'), 404
             conn.commit()
         return jsonify({'status': 'success', 'message': '用户信息更新成功'})
     except Exception as exc:
@@ -1069,7 +1075,7 @@ def upload_export_files_to_remote(result, data):
         raise ValueError('远程 AI 上传令牌不能为空')
 
     uploads = []
-    files = result.get('files') or []
+    files = result.get('files') or ([result] if result.get('file_path') else [])
     for item in files:
         file_path = Path(item.get('file_path') or '')
         if not file_path.is_file():
@@ -1107,13 +1113,13 @@ def upload_export_files_to_remote(result, data):
             files={
                 'file': (safe_upload_name, compressed, 'application/x-bzip2')
             },
-            timeout=(30, None)
+            timeout=(30, 180), allow_redirects=False
         )
         try:
             payload = response.json()
         except ValueError:
             payload = {'status': 'error', 'message': response.text[:1000]}
-        if response.status_code >= 400:
+        if not 200 <= response.status_code < 300:
             uploads.append({'file_name': file_path.name, 'status': 'error', 'message': payload.get('message') or response.text[:1000]})
         else:
             uploads.append({'file_name': file_path.name, 'status': 'success', **payload})
@@ -1126,7 +1132,7 @@ def upload_export_files_to_remote(result, data):
 
 
 def start_export_task(data):
-    task_id = f"export_json_{int(time.time())}"
+    task_id = f"export_json_{uuid4().hex}"
     platform = data.get('platform') or None
     min_messages = int(data.get('min_messages', ChatJsonExporter.DEFAULT_MIN_MESSAGES))
     output_dir = data.get('output_dir') or None
@@ -1158,7 +1164,7 @@ def start_export_task(data):
             with global_progress_lock:
                 global_progress[task_id] = {'status': 'error', 'message': str(exc), 'percentage': 0}
 
-    threading.Thread(target=run, daemon=True).start()
+    _start_task(task_id, run)
     return task_id
 
 
@@ -1224,6 +1230,8 @@ def api_database_update_row(table, row_id):
 def api_database_delete_row(table, row_id):
     try:
         return jsonify(DatabaseAdmin().delete_row(table, row_id))
+    except sqlite3.IntegrityError:
+        return jsonify(status='error', message='此用户仍有关联消息，不能删除'), 409
     except Exception as exc:
         return jsonify({'status': 'error', 'message': str(exc)}), 500
 
@@ -1236,6 +1244,8 @@ def api_generate_report():
             return jsonify({'error': '请指定时间范围'}), 400
         task_id = get_global_report_generator().generate_report(data.get('type', 'personal'), {'start_date': data.get('start_date'), 'end_date': data.get('end_date'), 'ranking_limit': data.get('ranking_limit', 20), 'enable_ai': data.get('enable_ai', False), 'type': data.get('type', 'personal')})
         return jsonify({'task_id': task_id})
+    except ValueError as exc:
+        return jsonify({'status': 'error', 'message': str(exc), 'error': str(exc)}), 400
     except Exception as exc:
         return jsonify({'error': str(exc)}), 500
 
@@ -1277,7 +1287,7 @@ def api_report_word_sentences(report_id):
         except (TypeError, ValueError):
             limit, offset = 100, 0
         from reports.word_context import find_word_sentences
-        cache_key = f'word_sentences:{report_id}:{word}:{group}:{limit}:{offset}'
+        cache_key = ('word_sentences', report_id, word, group, limit, offset)
         result = cached_value(cache_key, 120, lambda: find_word_sentences(report_data, word, group, limit, offset))
         if result.get('error'):
             return jsonify({'error': result['error']}), 400
@@ -1289,7 +1299,11 @@ def api_report_word_sentences(report_id):
 @app.route('/api/reports/list')
 def api_list_reports():
     try:
-        return jsonify(get_global_report_storage().get_reports_list(request.args.get('type'), int(request.args.get('limit', 50)), int(request.args.get('offset', 0))))
+        return jsonify(get_global_report_storage().get_reports_list(
+            request.args.get('type') or None, max(1, min(500, int(request.args.get('limit', 50)))),
+            max(0, int(request.args.get('offset', 0)))))
+    except ValueError:
+        return jsonify(error='分页参数应为整数'), 400
     except Exception as exc:
         return jsonify({'error': str(exc)}), 500
 
@@ -1297,11 +1311,12 @@ def api_list_reports():
 @app.route('/api/cleanup', methods=['POST'])
 def api_cleanup():
     try:
-        with db_connect() as conn:
+        with closing(db_connect()) as conn:
             for table in ['chat_messages', 'users', 'import_history']:
                 conn.execute(f'DELETE FROM {table}')
             conn.commit()
-        import_logger.log_system_event('数据库清空', '所有数据已被删除')
+        bump_cache_epoch()
+        import_logger.log_system_event('数据库清空', '已清空聊天记录、用户及导入历史，保留报告快照')
         return jsonify({'status': 'success', 'message': '数据库已清空'})
     except Exception as exc:
         return jsonify({'status': 'error', 'message': str(exc)}), 500
@@ -1342,7 +1357,7 @@ def api_qce_status():
     info = dict(cached_value('qce_probe_raw', 4, probe_qce_status))
     try:
         def _local_qq():
-            with db_connect() as conn:
+            with closing(db_connect()) as conn:
                 return {
                     'qq_messages': conn.execute("SELECT COUNT(*) FROM chat_messages WHERE platform='qq'").fetchone()[0],
                     'qq_users': conn.execute("SELECT COUNT(*) FROM users WHERE platform='qq'").fetchone()[0],
@@ -1404,7 +1419,7 @@ def api_qce_sync():
     if scope == 'selected' and not session_keys:
         return jsonify({'status': 'error', 'message': '请先勾选要同步的会话'}), 400
 
-    task_id = f"qce_sync_{int(time.time() * 1000)}"
+    task_id = f"qce_sync_{uuid4().hex}"
 
     def progress_callback(message, percentage, total_files):
         with global_progress_lock:
@@ -1441,7 +1456,7 @@ def api_qce_sync():
             with global_progress_lock:
                 global_progress[task_id] = {'status': 'error', 'message': str(exc), 'percentage': 0}
 
-    threading.Thread(target=run, daemon=True).start()
+    _start_task(task_id, run)
     return jsonify({'status': 'started', 'task_id': task_id})
 
 

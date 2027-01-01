@@ -167,14 +167,12 @@ def detect_and_apply(platforms: Optional[List[str]] = None, apply: bool = False,
         export_dir = det.get('export_dir') or ''
         detected['moect'] = {'exe': exe, 'export_dir': export_dir, 'source': det.get('source')}
         if apply:
-            paths = config.config.setdefault('paths', {})
+            paths = config.get('paths', {})
             current = (paths.get('moect_mcp') or '').strip()
             current_valid = bool(current) and moect_detection(current).get('source') == 'configured'
             if exe and (overwrite or not current_valid):
-                paths['moect_mcp'] = exe
                 applied['moect_mcp'] = exe
             if export_dir and (overwrite or not (paths.get('moect_export') or '').strip()):
-                paths['moect_export'] = export_dir
                 applied['moect_export'] = export_dir
 
     if 'qce' in wanted:
@@ -188,13 +186,12 @@ def detect_and_apply(platforms: Optional[List[str]] = None, apply: bool = False,
             auto_dir = det.get('auto_dir') or ''
         detected['qce'] = {'dir': auto_dir, 'token_found': det.get('token_found')}
         if apply and auto_dir:
-            paths = config.config.setdefault('paths', {})
+            paths = config.get('paths', {})
             if overwrite or not (paths.get('qce_dir') or '').strip() or not is_qce_install_dir(paths.get('qce_dir')):
-                paths['qce_dir'] = auto_dir
                 applied['qce_dir'] = auto_dir
 
     if applied:
-        config.save_config()
+        config.save_config({'paths': applied})
     return {
         'status': 'success',
         'detected': detected,

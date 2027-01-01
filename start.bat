@@ -5,6 +5,8 @@ echo 聊天记录分析系统启动器
 echo ========================================
 echo.
 
+cd /d "%~dp0"
+if exist ".venv\Scripts\python.exe" set "PATH=%CD%\.venv\Scripts;%PATH%"
 REM 检查 Python 环境
 where python >nul 2>&1
 if %errorlevel% neq 0 (

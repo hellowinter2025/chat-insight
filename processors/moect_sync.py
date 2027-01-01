@@ -13,6 +13,7 @@ import logging
 import os
 import re
 import sqlite3
+from core.sqlite_options import configure_cache
 import threading
 from concurrent.futures import ThreadPoolExecutor, as_completed
 from datetime import date, datetime, timedelta
@@ -495,7 +496,7 @@ class MoectSyncEngine:
             conn.execute('PRAGMA journal_mode=WAL')
             conn.execute('PRAGMA synchronous=NORMAL')
             conn.execute('PRAGMA temp_store=MEMORY')
-            conn.execute('PRAGMA cache_size=-262144')
+            configure_cache(conn)
             conn.execute('PRAGMA mmap_size=1073741824')
             conn.execute('PRAGMA wal_autocheckpoint=20000')
             self._write_conn = conn

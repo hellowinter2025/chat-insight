@@ -157,6 +157,7 @@ class ReportDataConverter:
 class ReportType:
     PERSONAL = 'personal'
     DUO = 'duo'
+    GROUP = 'group'
 
 # 报告状态枚举
 class ReportStatus:

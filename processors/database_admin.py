@@ -1,4 +1,5 @@
 import sqlite3
+from contextlib import closing
 from typing import Any, Dict, List, Optional
 
 from core.config import config
@@ -29,6 +30,7 @@ class DatabaseAdmin:
         'timestamp': '消息时间',
         'message_type': '消息类型',
         'raw_data': '原始数据',
+        'source_id': '来源消息标识',
         'imported_at': '导入时间',
         'file_path': '文件路径',
         'file_name': '文件名',
@@ -39,7 +41,7 @@ class DatabaseAdmin:
 
     READONLY_COLUMNS = {
         'users': {'id', 'created_at'},
-        'chat_messages': {'id', 'imported_at'},
+        'chat_messages': {'id', 'imported_at', 'source_id'},
         'import_history': {'id', 'import_time'}
     }
 
@@ -51,13 +53,14 @@ class DatabaseAdmin:
     def get_connection(self) -> sqlite3.Connection:
         conn = sqlite3.connect(self.db_path, timeout=30)
         conn.row_factory = sqlite3.Row
+        conn.execute('PRAGMA foreign_keys=ON')
         conn.execute('PRAGMA busy_timeout=30000')
         conn.execute('PRAGMA synchronous=NORMAL')
         conn.execute('PRAGMA temp_store=MEMORY')
         return conn
 
     def list_tables(self) -> List[Dict[str, Any]]:
-        with self.get_connection() as conn:
+        with closing(self.get_connection()) as conn:
             rows = conn.execute("""
                 SELECT name FROM sqlite_master
                 WHERE type = 'table' AND name NOT LIKE 'sqlite_%'
@@ -130,7 +133,7 @@ class DatabaseAdmin:
             else:
                 select_parts.append(q)
         select_sql = ', '.join(select_parts)
-        with self.get_connection() as conn:
+        with closing(self.get_connection()) as conn:
             total = conn.execute(f'SELECT COUNT(*) AS total FROM {table_sql} {where_sql}', params).fetchone()['total']
             rows = conn.execute(
                 f'SELECT {select_sql} FROM {table_sql} {where_sql} ORDER BY {order_sql} {order_dir} LIMIT ? OFFSET ?',
@@ -154,7 +157,7 @@ class DatabaseAdmin:
     def get_row(self, table: str, row_id: int) -> Dict[str, Any]:
         """获取单行完整数据（供编辑弹窗加载，避免列表页传输大字段）。"""
         self._validate_table(table)
-        with self.get_connection() as conn:
+        with closing(self.get_connection()) as conn:
             row = conn.execute(
                 f'SELECT * FROM {self._quote_identifier(table)} WHERE id = ?', (int(row_id),)
             ).fetchone()
@@ -177,7 +180,7 @@ class DatabaseAdmin:
         params = [self._normalize_value(value) for value in clean_changes.values()]
         params.append(int(row_id))
 
-        with self.get_connection() as conn:
+        with closing(self.get_connection()) as conn:
             cursor = conn.execute(f'UPDATE {self._quote_identifier(table)} SET {set_sql} WHERE id = ?', params)
             conn.commit()
             if cursor.rowcount == 0:
@@ -186,7 +189,7 @@ class DatabaseAdmin:
 
     def delete_row(self, table: str, row_id: int) -> Dict[str, Any]:
         self._validate_table(table)
-        with self.get_connection() as conn:
+        with closing(self.get_connection()) as conn:
             cursor = conn.execute(f'DELETE FROM {self._quote_identifier(table)} WHERE id = ?', (int(row_id),))
             conn.commit()
             if cursor.rowcount == 0:

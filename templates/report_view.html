@@ -21,7 +21,7 @@
     <link rel="stylesheet" href="{{ url_for('static', filename='vendor/bootstrap-icons/bootstrap-icons.min.css') }}">
     <link rel="stylesheet" href="{{ url_for('static', filename='css/custom.css') }}?v=20270101int1">
 </head>
-<body class="report-standalone-page" data-page="report-view">
+<body class="report-standalone-page{% if embedded %} embedded-report{% endif %}" data-page="report-view">
     <header class="report-standalone-header">
         <div class="report-brand-head">
             <a href="/" title="返回 Chat Insight 首页" class="report-brand-logo-link">
@@ -30,7 +30,7 @@
             <div>
                 <div class="report-kicker" style="color:#4f46e5;font-weight:700;letter-spacing:.14em">CHAT INSIGHT REPORT</div>
                 <h1>聊天记录分析报告</h1>
-                <p>独立报告视图 · 支持打印与深色模式阅读</p>
+                <p>点击词云中的词可查看原句。分享前请检查昵称和原文。</p>
             </div>
         </div>
         <div class="report-standalone-actions">
@@ -39,7 +39,7 @@
                 <button class="btn btn-outline-secondary" type="button" id="rv-theme-btn" title="切换深色/浅色主题"><i class="bi bi-moon-stars"></i></button>
             </div>
             <div class="d-flex gap-2">
-                <button class="btn btn-success" type="button" id="exportImagesBtn"><i class="bi bi-image-fill me-1"></i>导出图片 · 朋友圈九图</button>
+                <button class="btn btn-success" type="button" id="exportImagesBtn"><i class="bi bi-image-fill me-1"></i>导出图片</button>
                 <button class="btn btn-primary" type="button" onclick="window.print()"><i class="bi bi-printer me-1"></i>打印 / 导出 PDF</button>
             </div>
         </div>
@@ -69,7 +69,20 @@
     <script src="{{ url_for('static', filename='js/report_export_ext.js') }}?v=20270101mg4"></script>
     <script src="{{ url_for('static', filename='js/report_group_export.js') }}?v=20270101mg4"></script>
     <script src="{{ url_for('static', filename='js/report_export.js') }}?v=20270101mg4"></script>
+    {% if embedded %}<script src="{{ url_for('static', filename='js/desktop_render.js') }}"></script>{% endif %}
     <script>
+        let printScope, previousTheme;
+        window.addEventListener('beforeprint', () => {
+            previousTheme = document.documentElement.dataset.bsTheme;
+            document.documentElement.dataset.bsTheme = document.documentElement.dataset.theme = 'light';
+            printScope = document.querySelector('.report-scope-info:not([open])');
+            if (printScope) printScope.open = true;
+        });
+        window.addEventListener('afterprint', () => {
+            if (previousTheme) document.documentElement.dataset.bsTheme = document.documentElement.dataset.theme = previousTheme;
+            if (printScope) printScope.open = false;
+            printScope = null;
+        });
         document.getElementById('rv-theme-btn').addEventListener('click', function () {
             var next = document.documentElement.getAttribute('data-bs-theme') === 'dark' ? 'light' : 'dark';
             document.documentElement.setAttribute('data-bs-theme', next);

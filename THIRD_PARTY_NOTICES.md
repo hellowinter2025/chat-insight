@@ -41,18 +41,24 @@
 | 包 | 许可（参考上游） |
 |---|---|
 | Flask | BSD-3-Clause |
-| Flask-SQLAlchemy | BSD-3-Clause |
 | jieba | MIT |
-| python-dateutil | Apache-2.0 / BSD（双许可） |
-| matplotlib | PSF-based / BSD 兼容 |
-| pandas | BSD-3-Clause |
-| numpy | BSD-3-Clause |
+| setuptools | MIT |
+| psutil | BSD-3-Clause |
 | requests | Apache-2.0 |
+
+Windows 客户端依赖 .NET WPF 和 [Microsoft.Web.WebView2](https://www.nuget.org/packages/Microsoft.Web.WebView2/)，通过 SDK 和 NuGet 安装。命令行渲染可选用 Playwright，图片测试使用 Pillow。系统浏览器及 WebView2 运行时不随源码分发。
 
 具体版本与许可全文以各包上游仓库/发行说明为准。
 
 ---
 
-## 4. 许可说明
+## 4. Windows 离线发行包
+
+- 安装版包含 [CPython 3.12.10 embeddable x64](https://www.python.org/downloads/release/python-31210/) 与运行库，许可见安装目录的 `runtime/LICENSE.txt`、`runtime/packages/*.dist-info` 和 `jieba-license.txt`。
+- 自包含版附带 .NET 10.0.16、Microsoft.WindowsDesktop.App、Microsoft.Web.WebView2 SDK 1.0.4402.50 和 [WebView2 Fixed Version Runtime](https://developer.microsoft.com/microsoft-edge/webview2/) 159.0.4402.78。保留各自许可与第三方声明。WebView2 为微软组件，适用微软的 WebView2 分发及运行时许可。
+- 安装向导由 [Inno Setup 6.4.3](https://jrsoftware.org/isinfo.php) 生成，使用 [简体中文翻译](https://github.com/kira-96/Inno-Setup-Chinese-Simplified-Translation)，许可见 `inno-license.txt` 和 `zh-license.txt`。
+- 离线包不含 QQ、微信、QCE、Moect、Playwright 或测试数据库。
+
+## 5. 许可说明
 
 本项目自身源码（Python 后端、Jinja2 模板、除 `static/vendor/` 外的静态资源与文档）采用 [MIT License](LICENSE)。上述第三方组件不因本项目而被重新授权，使用时请遵守各自的许可协议。

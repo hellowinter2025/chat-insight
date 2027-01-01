@@ -3,9 +3,7 @@ import jieba.analyse
 from collections import Counter, defaultdict
 from datetime import datetime, timedelta
 import re
-from database import db_manager
-import pandas as pd
-import numpy as np
+from core.database import db_manager
 
 class StatisticsProcessor:
     """统计分析处理器"""

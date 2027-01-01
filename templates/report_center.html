@@ -2,7 +2,7 @@
 {% set active_page = 'report-center' %}
 {% block title %}报告中心 - Chat Insight{% endblock %}
 {% block page_title %}报告中心{% endblock %}
-{% block page_subtitle %}生成个人综合报告、双人关系报告或群聊年度报告（支持多群合并统计与长图导出），在新标签页查看完整可视化结果{% endblock %}
+{% block page_subtitle %}选择报告类型和日期。生成后可查看原句、保存图片或打印。{% endblock %}
 {% block content %}
 <section class="grid report-center-layout">
     <div class="d-grid gap-4" style="align-self:start">
@@ -35,17 +35,17 @@
                     <button type="button" class="btn btn-link btn-sm p-0" id="clearGroupBtn">清空已选</button>
                 </div>
                 <div id="groupSelectedChips" class="group-pick-chips"></div>
-                <div class="form-text" id="groupSelectHint">点击群名即可选择多个群：选 1 个生成本群年报；选 2 个及以上会合并当作一个虚拟群统计（同一微信/QQ 好友跨群按同一人合并，仅支持同平台群聊）。成员优先显示「群昵称」，支持导出卡片套图与长图。</div>
+                <div class="form-text" id="groupSelectHint">选择 1 个群可单独统计。选择同平台的 2–20 个群会合并统计，同一成员只计一次。</div>
             </div>
             <div class="row g-2 mb-3">
                 <div class="col-6"><label class="form-label" for="startDate">开始日期</label><input type="date" class="form-control" id="startDate"></div>
                 <div class="col-6"><label class="form-label" for="endDate">结束日期</label><input type="date" class="form-control" id="endDate"></div>
             </div>
-            <label class="form-label" for="rankingLimit">排行榜展示人数</label>
-            <input type="number" class="form-control mb-3" id="rankingLimit" value="20" min="5" max="100">
+            <div id="rankingWrap"><label class="form-label" for="rankingLimit">排行榜展示人数</label>
+            <input type="number" class="form-control mb-3" id="rankingLimit" value="20" min="5" max="100"></div>
             <div class="form-check form-switch mb-4" id="aiSwitchWrap">
                 <input class="form-check-input" type="checkbox" id="enableAI">
-                <label class="form-check-label" for="enableAI">启用 AI 深度分析</label>
+                <label class="form-check-label" for="enableAI">使用外部 AI 点评（个人报告发送统计摘要，双人报告发送私聊文本样本）</label>
             </div>
             <button class="btn btn-primary w-100 py-2" id="generateReportBtn"><i class="bi bi-magic me-1"></i>立即生成报告</button>
             <div id="progressCard" class="progress-area mt-3" hidden>

@@ -1,5 +1,9 @@
 import json
+import os
+from tempfile import NamedTemporaryFile
 import sqlite3
+from contextlib import closing
+from core.sqlite_options import configure_cache
 from collections import defaultdict
 from datetime import datetime
 from pathlib import Path
@@ -24,7 +28,7 @@ class ChatJsonExporter:
         conn.execute('PRAGMA busy_timeout=30000')
         conn.execute('PRAGMA synchronous=NORMAL')
         conn.execute('PRAGMA temp_store=MEMORY')
-        conn.execute('PRAGMA cache_size=-262144')
+        configure_cache(conn)
         conn.execute('PRAGMA mmap_size=1073741824')
         return conn
 
@@ -33,7 +37,7 @@ class ChatJsonExporter:
         platform_filter, params = self._platform_filter(platform, table_alias='cm')
         params.append(int(min_messages))
 
-        with self.get_connection() as conn:
+        with closing(self.get_connection()) as conn:
             rows = conn.execute(f'''
                 SELECT
                     cm.platform,
@@ -127,7 +131,7 @@ class ChatJsonExporter:
         """获取默认可导出的私聊用户：所有平台合计或任一平台私聊消息数超过阈值。"""
         platform_filter, params = self._platform_filter(platform, table_alias='cm')
 
-        with self.get_connection() as conn:
+        with closing(self.get_connection()) as conn:
             rows = conn.execute(f'''
                 WITH msg_agg AS (
                     SELECT
@@ -282,7 +286,7 @@ class ChatJsonExporter:
         platform_filter, params = self._platform_filter(platform, table_alias='cm')
         params.insert(0, person_key)
 
-        with self.get_connection() as conn:
+        with closing(self.get_connection()) as conn:
             user_rows = conn.execute(f'''
                 SELECT
                     u.id,
@@ -380,7 +384,7 @@ class ChatJsonExporter:
 
     def build_group_payload(self, platform: str, chat_name: str) -> Dict[str, Any]:
         """构建单个群聊完整导出内容。"""
-        with self.get_connection() as conn:
+        with closing(self.get_connection()) as conn:
             message_rows = conn.execute('''
                 SELECT
                     cm.id,
@@ -508,7 +512,7 @@ class ChatJsonExporter:
 
     def _is_self_message(self, row: sqlite3.Row, raw_data: Any) -> bool:
         platform = str(row['platform'] or '').strip().lower()
-        if platform == 'wechat' and isinstance(raw_data, dict):
+        if isinstance(raw_data, dict):
             # Moect 导出 / MCP 同步格式
             if isinstance(raw_data.get('is_sender'), bool):
                 return raw_data['is_sender']
@@ -528,7 +532,7 @@ class ChatJsonExporter:
         if platform == 'wechat' and sender_id == '':
             return False
         identifier = str(row['identifier'] or '').strip().lower()
-        return bool(identifier and sender_id != '' and sender_id != identifier)
+        return row['chat_type'] == 'private' and bool(identifier and sender_id != '' and sender_id != identifier)
 
     def _sender_name(self, row: sqlite3.Row, raw_data: Any, sender: str) -> str:
         if sender == 'me':
@@ -538,9 +542,11 @@ class ChatJsonExporter:
                     return name
             return '我'
         if isinstance(raw_data, dict):
-            name = str(raw_data.get('senderDisplayName') or raw_data.get('senderNickname') or raw_data.get('sender') or '').strip()
+            name = str(raw_data.get('senderDisplayName') or raw_data.get('senderNickname') or raw_data.get('group_card') or raw_data.get('nick') or raw_data.get('sender_name') or raw_data.get('sender') or '').strip()
             if name:
                 return name
+        if row['chat_type'] == 'group':
+            return row['sender_id'] or '未知成员'
         return self._choose_display_name(row['real_name'], row['nickname'], row['sender_id'] or row['identifier'])
 
     def _group_participants(self, rows: Iterable[sqlite3.Row]) -> Dict[str, Dict[str, Any]]:
@@ -595,11 +601,21 @@ class ChatJsonExporter:
 
     def _unique_filename(self, name: str, used_names: Dict[str, int]) -> str:
         base = sanitize_filename(name) or 'unknown'
-        used_names[base] += 1
-        suffix = f"_{used_names[base]}" if used_names[base] > 1 else ''
-        return f"{base}{suffix}.json"
+        # Preserve both the index files and identities differing only in case on Windows.
+        candidate = base
+        number = 1
+        while candidate.casefold() in {'index', 'group_index'} or candidate.casefold() in used_names:
+            number += 1
+            candidate = f"{base}_{number}"
+        used_names[candidate.casefold()] = 1
+        return f"{candidate}.json"
 
     def _write_json(self, path: Path, data: Dict[str, Any]) -> None:
         path.parent.mkdir(parents=True, exist_ok=True)
-        with path.open('w', encoding='utf-8') as f:
-            json.dump(data, f, ensure_ascii=False, indent=2, default=str)
+        tmp = NamedTemporaryFile(mode='w', dir=path.parent, encoding='utf8', delete=False)
+        try:
+            with tmp:
+                json.dump(data, tmp, ensure_ascii=False, indent=2, default=str)
+            os.replace(tmp.name, path)
+        finally:
+            Path(tmp.name).unlink(missing_ok=True)

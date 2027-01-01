@@ -4,12 +4,13 @@ from datetime import datetime, timedelta
 import json
 
 from core.config import config
+from core.cache import QueryCache
 from core.database import db_manager
 from analyzers.statistics_analyzer import ChatStatisticsAnalyzer
 from analyzers.ai_analyzer import NVIDIAAnalyzer, AIConfigManager
 
 # 代表“我”的 sender_id 集合（'self' 以及历史 QQ 自身 UIN），进程内缓存
-_SELF_SENDER_CACHE: Optional[tuple] = None
+_SELF_SENDER_CACHE = QueryCache(capacity=1)
 
 # 不作为双人聊天对象展示的系统号 / 公众号名称关键字
 _SYSTEM_CONTACT_KEYWORDS = (
@@ -19,9 +20,13 @@ _SYSTEM_CONTACT_KEYWORDS = (
 
 
 def _self_sender_ids(conn) -> tuple:
-    global _SELF_SENDER_CACHE
-    if _SELF_SENDER_CACHE is not None:
-        return _SELF_SENDER_CACHE
+    path = conn.execute("PRAGMA database_list").fetchone()[2]
+    if not path:
+        return _load_self_ids(conn)
+    return _SELF_SENDER_CACHE.get('senders', 300, lambda: _load_self_ids(conn), path)
+
+
+def _load_self_ids(conn):
     ids = {'self'}
     for (ident,) in conn.execute("SELECT identifier FROM users WHERE platform = 'self'").fetchall():
         if ident:
@@ -47,8 +52,7 @@ def _self_sender_ids(conn) -> tuple:
                 ids.add(su_s)
     except sqlite3.Error:
         pass
-    _SELF_SENDER_CACHE = tuple(ids)
-    return _SELF_SENDER_CACHE
+    return tuple(ids)
 
 
 def _is_system_contact(identifier: Any, name: Any) -> bool:
@@ -492,7 +496,7 @@ class DuoReportGenerator:
             if not ai_config.get('api_key'):
                 return {"error": "未配置AI API密钥"}
             
-            ai_analyzer = NVIDIAAnalyzer(ai_config['api_key'])
+            ai_analyzer = NVIDIAAnalyzer.configured(ai_config)
             
             # 格式化消息供AI分析
             formatted_messages = []

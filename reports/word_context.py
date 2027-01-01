@@ -4,6 +4,7 @@
 
 import logging
 import sqlite3
+from core.sqlite_options import configure_cache
 from datetime import datetime, timedelta
 from typing import Any, Dict, List, Optional, Tuple
 
@@ -130,104 +131,106 @@ def find_word_sentences(report: Dict[str, Any], word: str, group: str = 'all',
     elif is_group and group_uid is not None:
         sql += " AND cm.chat_type = 'group' AND cm.user_id = ?"
         params.append(int(group_uid))
-    sql += ' ORDER BY cm.timestamp DESC'
+    sql += ' ORDER BY cm.timestamp DESC, cm.id DESC'
 
     conn = sqlite3.connect(get_global_report_storage().db_path, timeout=30)
     try:
         conn.execute('PRAGMA busy_timeout=30000')
-        conn.execute('PRAGMA cache_size=-262144')
+        configure_cache(conn)
         conn.execute('PRAGMA temp_store=MEMORY')
         conn.execute('PRAGMA mmap_size=1073741824')
-        rows = conn.execute(sql, params).fetchall()
         self_sender_ids = {str(x) for x in _duo_self_sender_ids(conn)}
+        rows = conn.execute(sql, params)
+        is_self_fn = _generator()._is_self_message
+        total = 0
+        offset = max(0, int(offset))
+        limit = max(0, int(limit))
+        sentences: List[Dict[str, Any]] = []
+        for row in rows:
+            msg = {
+                'id': row[0],
+                'user_id': row[1],
+                'chat_type': row[2],
+                'chat_name': row[3],
+                'sender_id': row[4],
+                'message': row[5],
+                'timestamp': row[6],
+                'message_type': row[7],
+                'platform': row[8] or 'unknown',
+                'friend_name': row[9] or row[10] or '未知用户',
+                'identifier': row[11] or '',
+            }
+            raw_dict = None
+            if is_group and row[12]:
+                try:
+                    import json as _json
+                    raw_dict = _json.loads(row[12]) if isinstance(row[12], str) else row[12]
+                except Exception:
+                    raw_dict = None
+            is_self = is_self_fn(msg, raw_dict if isinstance(raw_dict, dict) else (row[12] or '')) or (str(msg['sender_id'] or '').strip() in self_sender_ids)
+            if group == 'sent' and not is_self:
+                continue
+            if group == 'received' and (is_self or (not is_group and msg['chat_type'] != 'private')):
+                continue
+            total += 1
+            if total <= offset or total > offset + limit:
+                continue
+            sender_id = str(msg['sender_id'] or '').strip()
+            # 显示层：QQ 自身 UIN / 微信 self 统一识别为本人
+            display_self = is_self or sender_id in self_sender_ids
+            if is_group:
+                # 群报告：本人与他人一律展示群内昵称（如「小明」），不替换为“我”，QQ 不使用好友备注
+                raw_uin = str(raw_dict.get('sender_uin') or '').strip() if isinstance(raw_dict, dict) else ''
+                if display_self:
+                    sender_name = (
+                        group_self_name
+                        or member_display_map.get(raw_uin)
+                        or member_display_map.get('self')
+                        or '群友'
+                    )
+                else:
+                    g_raw_name = ''
+                    qq_fallback = ''
+                    if isinstance(raw_dict, dict):
+                        if msg['platform'] == 'wechat':
+                            g_raw_name = str(raw_dict.get('senderDisplayName') or raw_dict.get('sender') or '').strip()
+                        else:
+                            gc_v = str(raw_dict.get('group_card') or '').strip()
+                            nk_v = str(raw_dict.get('nick') or '').strip()
+                            qq_fallback = gc_v or nk_v
+                    lk = raw_uin or sender_id
+                    sender_name = (
+                        member_display_map.get(lk)
+                        or group_card_map.get(lk)
+                        or member_display_map.get(sender_id)
+                        or qq_fallback
+                        or g_raw_name
+                        or (f'群友{lk[-4:]}' if lk.isdigit() else '群友')
+                    )
+                if group_merged:
+                    try:
+                        chat_label = merged_group_names.get(int(msg['user_id'])) or msg['chat_name'] or group_name or '群聊'
+                    except (TypeError, ValueError):
+                        chat_label = msg['chat_name'] or group_name or '群聊'
+                else:
+                    chat_label = group_name or msg['chat_name'] or '群聊'
+            else:
+                sender_name = '我' if display_self else ((row[13] or row[14] or sender_id or '').strip() or '未知')
+                chat_label = msg['friend_name']
+            sentences.append({
+                'message': msg['message'] or '',
+                'timestamp': msg['timestamp'] or '',
+                'sender_name': sender_name,
+                'is_self': bool(display_self),
+                'chat_name': chat_label,
+                'chat_type': msg['chat_type'] or '',
+                'platform': msg['platform'],
+            })
+
     finally:
         conn.close()
 
-    is_self_fn = _generator()._is_self_message
-    sentences: List[Dict[str, Any]] = []
-    for row in rows:
-        msg = {
-            'id': row[0],
-            'user_id': row[1],
-            'chat_type': row[2],
-            'chat_name': row[3],
-            'sender_id': row[4],
-            'message': row[5],
-            'timestamp': row[6],
-            'message_type': row[7],
-            'platform': row[8] or 'unknown',
-            'friend_name': row[9] or row[10] or '未知用户',
-            'identifier': row[11] or '',
-        }
-        raw_dict = None
-        if is_group and row[12]:
-            try:
-                import json as _json
-                raw_dict = _json.loads(row[12]) if isinstance(row[12], str) else row[12]
-            except Exception:
-                raw_dict = None
-        is_self = is_self_fn(msg, raw_dict if isinstance(raw_dict, dict) else (row[12] or '')) or (str(msg['sender_id'] or '').strip() in self_sender_ids)
-        if group == 'sent' and not is_self:
-            continue
-        if group == 'received' and (is_self or (not is_group and msg['chat_type'] != 'private')):
-            continue
-        sender_id = str(msg['sender_id'] or '').strip()
-        # 显示层：QQ 自身 UIN / 微信 self 统一识别为本人
-        display_self = is_self or sender_id in self_sender_ids
-        if is_group:
-            # 群报告：本人与他人一律展示群内昵称（如「小明」），不替换为“我”，QQ 不使用好友备注
-            raw_uin = str(raw_dict.get('sender_uin') or '').strip() if isinstance(raw_dict, dict) else ''
-            if display_self:
-                sender_name = (
-                    group_self_name
-                    or member_display_map.get(raw_uin)
-                    or member_display_map.get('self')
-                    or '群友'
-                )
-            else:
-                g_raw_name = ''
-                qq_fallback = ''
-                if isinstance(raw_dict, dict):
-                    if msg['platform'] == 'wechat':
-                        g_raw_name = str(raw_dict.get('senderDisplayName') or raw_dict.get('sender') or '').strip()
-                    else:
-                        gc_v = str(raw_dict.get('group_card') or '').strip()
-                        nk_v = str(raw_dict.get('nick') or '').strip()
-                        qq_fallback = gc_v or nk_v
-                lk = raw_uin or sender_id
-                sender_name = (
-                    member_display_map.get(lk)
-                    or group_card_map.get(lk)
-                    or member_display_map.get(sender_id)
-                    or qq_fallback
-                    or g_raw_name
-                    or (f'群友{lk[-4:]}' if lk.isdigit() else '群友')
-                )
-            if group_merged:
-                try:
-                    chat_label = merged_group_names.get(int(msg['user_id'])) or msg['chat_name'] or group_name or '群聊'
-                except (TypeError, ValueError):
-                    chat_label = msg['chat_name'] or group_name or '群聊'
-            else:
-                chat_label = group_name or msg['chat_name'] or '群聊'
-        else:
-            sender_name = '我' if display_self else ((row[13] or row[14] or sender_id or '').strip() or '未知')
-            chat_label = msg['friend_name']
-        sentences.append({
-            'message': msg['message'] or '',
-            'timestamp': msg['timestamp'] or '',
-            'sender_name': sender_name,
-            'is_self': bool(display_self),
-            'chat_name': chat_label,
-            'chat_type': msg['chat_type'] or '',
-            'platform': msg['platform'],
-        })
-
-    total = len(sentences)
-    offset = max(0, int(offset))
-    limit = max(0, int(limit))
-    page = sentences[offset:offset + limit] if limit else []
-    loaded = offset + len(page)
+    loaded = min(offset + len(sentences), total)
     return {
         'word': word,
         'group': group,
@@ -236,5 +239,5 @@ def find_word_sentences(report: Dict[str, Any], word: str, group: str = 'all',
         'limit': limit,
         'loaded': loaded,
         'has_more': loaded < total,
-        'sentences': page,
+        'sentences': sentences,
     }

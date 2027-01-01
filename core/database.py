@@ -1,4 +1,5 @@
 import sqlite3
+from core.sqlite_options import configure_cache
 import os
 import threading
 from datetime import datetime
@@ -81,7 +82,13 @@ class DatabaseManager:
         cursor.execute('DROP INDEX IF EXISTS idx_messages_user_id')
         cursor.execute('DROP INDEX IF EXISTS idx_messages_timestamp')
         cursor.execute('DROP INDEX IF EXISTS idx_messages_platform')
-        cursor.execute('CREATE INDEX IF NOT EXISTS idx_users_platform_identifier ON users(platform, identifier)')
+        # The UNIQUE constraint already owns this index on standard schemas.
+        if any(row[3] == 'u' and [r[2] for r in conn.execute(
+                'SELECT * FROM pragma_index_info(?)', (row[1],))] == ['platform', 'identifier']
+               for row in conn.execute('PRAGMA index_list(users)')):
+            cursor.execute('DROP INDEX IF EXISTS idx_users_platform_identifier')
+        else:
+            cursor.execute('CREATE INDEX IF NOT EXISTS idx_users_platform_identifier ON users(platform, identifier)')
         # 同一平台下同一个 server_id 只保留一条，重复导入/多来源同步自动去重
         cursor.execute('''
             CREATE UNIQUE INDEX IF NOT EXISTS idx_messages_platform_source
@@ -180,7 +187,7 @@ class DatabaseManager:
         conn.execute('PRAGMA busy_timeout=30000')
         conn.execute('PRAGMA synchronous=NORMAL')
         conn.execute('PRAGMA temp_store=MEMORY')
-        conn.execute('PRAGMA cache_size=-262144')
+        configure_cache(conn)
         conn.execute('PRAGMA mmap_size=1073741824')
         return conn
 
@@ -319,4 +326,4 @@ db_manager = DatabaseManager()
 
 def init_db():
     """初始化数据库（兼容旧接口）"""
-    db_manager.init_database()
+    db_manager.ensure_initialized()

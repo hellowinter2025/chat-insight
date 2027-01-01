@@ -15,10 +15,11 @@ from datetime import datetime
 from pathlib import Path
 from typing import Dict, Any, List, Optional
 import sqlite3
+from core.sqlite_options import configure_cache
 
 from analyzers.enhanced_personal_analyzer import get_global_personal_analyzer
 from analyzers.enhanced_duo_analyzer import get_global_enhanced_duo_analyzer
-from utils.config import config
+from core.config import config
 from utils.memory_manager import get_global_memory_manager
 from utils.progress_tracker import get_global_progress_tracker
 from utils.thread_pool import get_global_thread_pool
@@ -187,7 +188,7 @@ def calculate_date_span(start_date: str, end_date: str) -> int:
     try:
         start = datetime.strptime(start_date, '%Y-%m-%d')
         end = datetime.strptime(end_date, '%Y-%m-%d')
-        return (end - start).days
+        return (end - start).days + 1
     except:
         return 0
 
@@ -198,15 +199,7 @@ class UnifiedReportGenerator:
         self.memory_manager = get_global_memory_manager()
         self.progress_tracker = get_global_progress_tracker()
         self.thread_pool = get_global_thread_pool()
-        raw_db_path = config.get('database.path', 'chat_analyzer.db')
-        if not os.path.isabs(raw_db_path):
-            candidate = os.path.abspath(raw_db_path)
-            if not os.path.exists(candidate):
-                alt = os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), raw_db_path)
-                if os.path.exists(alt):
-                    candidate = alt
-            raw_db_path = candidate
-        self.db_path = raw_db_path
+        self.db_path = config.get('database.path', 'chat_analyzer.db')
         
         logger.info("统一报告生成器初始化完成")
     
@@ -321,9 +314,6 @@ class UnifiedReportGenerator:
                     f"排除大群他人消息 {group_analysis['excluded_other_messages']} 条", 'INFO'
                 )
             
-            # 存储统计信息用于日志记录
-            self.platform_count = platform_count
-            self.chat_type_count = chat_type_count
             
             # 2. 并发执行各项分析 (20%-80%)
             self.progress_tracker.update(task_id, 20, "执行数据分析...")
@@ -346,7 +336,7 @@ class UnifiedReportGenerator:
             if params.get('enable_ai', False):
                 self.progress_tracker.update(task_id, 85, "执行AI分析...")
                 console_log("🤖 启用AI分析，正在执行...", 'INFO')
-                ai_results = self._perform_ai_analysis(messages, params)
+                ai_results = self._perform_ai_analysis(final_report.get('basic_stats', {}))
                 final_report['ai_analysis'] = ai_results
                 console_log("✅ AI分析完成", 'INFO')
             
@@ -362,16 +352,9 @@ class UnifiedReportGenerator:
             
             # 写入详细日志
             try:
-                platform_stats = {}
-                chat_type_stats = {}
-                if hasattr(self, 'platform_count') and self.platform_count:
-                    platform_stats = self.platform_count
-                if hasattr(self, 'chat_type_count') and self.chat_type_count:
-                    chat_type_stats = self.chat_type_count
-                
                 write_detailed_log(
                     task_id, report_type, params,
-                    len(scoped_messages), platform_stats, chat_type_stats,
+                    len(scoped_messages), platform_count, chat_type_count,
                     analysis_results, final_report
                 )
             except Exception as e:
@@ -402,7 +385,7 @@ class UnifiedReportGenerator:
             console_log(f"📂 连接数据库: {self.db_path}", 'DEBUG')
             conn = sqlite3.connect(self.db_path, timeout=30)
             conn.execute('PRAGMA busy_timeout=30000')
-            conn.execute('PRAGMA cache_size=-262144')
+            configure_cache(conn)
             conn.execute('PRAGMA temp_store=MEMORY')
             conn.execute('PRAGMA mmap_size=1073741824')
             cursor = conn.cursor()
@@ -426,12 +409,12 @@ class UnifiedReportGenerator:
                     CASE WHEN cm.platform = 'wechat' THEN cm.raw_data ELSE NULL END AS raw_data
                 FROM chat_messages cm
                 JOIN users u ON cm.user_id = u.id
-                WHERE cm.timestamp BETWEEN ? AND ?
+                WHERE cm.timestamp >= ? AND cm.timestamp < date(?, '+1 day')
             '''
             
             # 添加日期范围参数
             start_datetime = f"{params['start_date']} 00:00:00"
-            end_datetime = f"{params['end_date']} 23:59:59"
+            end_datetime = params['end_date']
             query_params = [start_datetime, end_datetime]
             
             console_log(f"📅 查询时间范围: {params['start_date']} 到 {params['end_date']}", 'DEBUG')
@@ -440,6 +423,8 @@ class UnifiedReportGenerator:
             # 执行查询
             cursor.execute(query, query_params)
             rows = cursor.fetchall()
+            from analyzers.duo_report_generator import _self_sender_ids
+            own_ids = set(_self_sender_ids(conn))
             conn.close()
             
             load_time = (datetime.now() - start_time).total_seconds()
@@ -469,7 +454,8 @@ class UnifiedReportGenerator:
                     'avatar_url': f'/api/users/{row[1]}/avatar',
                     'word_count': message_word_count(row[5], message_type)
                 }
-                message['_is_self'] = is_self_message(message, row[13] or '')
+                message['_is_self'] = is_self_message(message, row[13] or '') or (
+                    message['platform'] == 'qq' and str(row[4]) in own_ids)
                 messages.append(message)
                 
                 # 统计平台分布
@@ -533,6 +519,7 @@ class UnifiedReportGenerator:
                     error_msg = f"❌ 任务失败 [{completed_tasks}/{total_tasks}]: {task_name} - {e}"
                     console_log(error_msg, 'ERROR')
                     logger.error(f"分析任务 {task_name} 失败: {e}")
+                    raise
                 if task_id:
                     progress = 20 + int(60 * completed_tasks / total_tasks)
                     self.progress_tracker.update(task_id, progress, f"分析中: {task_name} 完成")
@@ -1055,8 +1042,8 @@ class UnifiedReportGenerator:
             return True
         if sender_id == '':
             return platform != 'wechat'
-        identifier = str(msg.get('identifier') or '').strip().lower()
-        return bool(identifier and sender_id == identifier)
+        # users.identifier is the other party (or the group), never the local account.
+        return False
 
     def _safe_datetime(self, value: Any) -> Optional[datetime]:
         if not value:
@@ -1332,22 +1319,14 @@ class UnifiedReportGenerator:
             logger.error(f"结果聚合失败: {e}")
             return {}
     
-    def _perform_ai_analysis(self, messages: List[Dict[str, Any]], params: Dict[str, Any]) -> Dict[str, Any]:
-        """执行AI增强分析"""
-        try:
-            # 这里暂时返回模拟的AI分析结果
-            # 实际实现需要集成NVIDIA或其他AI服务
-            return {
-                'personal_style': '分析中...',
-                'communication_patterns': '分析中...',
-                'vocabulary_analysis': '分析中...',
-                'overall_evaluation': 'AI分析功能即将上线'
-            }
-            
-        except Exception as e:
-            logger.error(f"AI分析失败: {e}")
-            return {'error': str(e)}
-    
+    @staticmethod
+    def _perform_ai_analysis(stats: Dict[str, Any]) -> Dict[str, Any]:
+        from analyzers.ai_analyzer import AIConfigManager, NVIDIAAnalyzer
+        settings = AIConfigManager.load_config()
+        if not settings.get('api_key'):
+            return {'error': '请先在设置中填写 AI 密钥。'}
+        return NVIDIAAnalyzer.configured(settings).summarize_counts(stats)
+
     def _save_report(self, report_data: Dict[str, Any], params: Dict[str, Any]) -> str:
         """保存报告数据（统一走 ReportStorage，复用同一套建表与写入逻辑）。"""
         try:

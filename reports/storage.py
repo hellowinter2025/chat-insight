@@ -20,22 +20,13 @@ class ReportStorage:
     """报告存储管理器"""
     
     def __init__(self):
-        import os
-        raw_db_path = config.get('database.path', 'chat_analyzer.db')
-        if not os.path.isabs(raw_db_path):
-            candidate = os.path.abspath(raw_db_path)
-            if not os.path.exists(candidate):
-                alt = os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), raw_db_path)
-                if os.path.exists(alt):
-                    candidate = alt
-            raw_db_path = candidate
-        self.db_path = raw_db_path
+        self.db_path = config.get('database.path', 'chat_analyzer.db')
         self._init_storage()
         
     def _init_storage(self):
         """初始化存储结构"""
         try:
-            conn = sqlite3.connect(self.db_path)
+            conn = sqlite3.connect(self.db_path, timeout=30)
             cursor = conn.cursor()
             
             # 创建报告表
@@ -68,6 +59,9 @@ class ReportStorage:
             # 创建索引
             cursor.execute('CREATE INDEX IF NOT EXISTS idx_reports_type_date ON reports(report_type, start_date, end_date)')
             cursor.execute('CREATE INDEX IF NOT EXISTS idx_reports_status ON reports(status)')
+            cursor.execute('CREATE INDEX IF NOT EXISTS idx_reports_recent ON reports(generated_at DESC, id DESC)')
+            cursor.execute('CREATE INDEX IF NOT EXISTS idx_reports_kind_recent ON reports(report_type, generated_at DESC, id DESC)')
+            cursor.execute('CREATE INDEX IF NOT EXISTS idx_exports_recent ON report_exports(report_id, exported_at DESC)')
             
             conn.commit()
             conn.close()
@@ -92,7 +86,7 @@ class ReportStorage:
         try:
             report_id = str(uuid.uuid4())
             
-            conn = sqlite3.connect(self.db_path)
+            conn = sqlite3.connect(self.db_path, timeout=30)
             cursor = conn.cursor()
             
             # 序列化报告数据
@@ -134,7 +128,7 @@ class ReportStorage:
             Optional[Dict[str, Any]]: 报告数据，如果不存在则返回None
         """
         try:
-            conn = sqlite3.connect(self.db_path)
+            conn = sqlite3.connect(self.db_path, timeout=30)
             cursor = conn.cursor()
             
             cursor.execute('''
@@ -179,7 +173,7 @@ class ReportStorage:
             List[Dict[str, Any]]: 报告列表
         """
         try:
-            conn = sqlite3.connect(self.db_path)
+            conn = sqlite3.connect(self.db_path, timeout=30)
             cursor = conn.cursor()
             
             # 构建查询
@@ -187,7 +181,9 @@ class ReportStorage:
                 SELECT id, report_type, start_date, end_date, generated_at, status, ai_enabled,
                        json_extract(report_data, '$.group_info.name') AS group_name,
                        json_extract(report_data, '$.group_info.is_merged') AS is_merged,
-                       json_extract(report_data, '$.group_info.merged_count') AS merged_count
+                       json_extract(report_data, '$.group_info.merged_count') AS merged_count,
+                       COALESCE(json_extract(report_data, '$.participants.user2.real_name'),
+                                json_extract(report_data, '$.participants.user2.nickname')) AS contact_name
                 FROM reports
             '''
             params = []
@@ -196,7 +192,7 @@ class ReportStorage:
                 query += ' WHERE report_type = ?'
                 params.append(report_type)
             
-            query += ' ORDER BY generated_at DESC LIMIT ? OFFSET ?'
+            query += ' ORDER BY generated_at DESC, id DESC LIMIT ? OFFSET ?'
             params.extend([limit, offset])
             
             cursor.execute(query, params)
@@ -215,7 +211,7 @@ class ReportStorage:
                     'ai_enabled': bool(row[6]),
                     'group_name': row[7] if len(row) > 7 else None,
                     'is_merged': bool(row[8]) if len(row) > 8 and row[8] is not None else False,
-                    'merged_count': row[9] if len(row) > 9 else None
+                    'merged_count': row[9], 'contact_name': row[10]
                 })
             
             return reports
@@ -235,7 +231,7 @@ class ReportStorage:
             bool: 是否删除成功
         """
         try:
-            conn = sqlite3.connect(self.db_path)
+            conn = sqlite3.connect(self.db_path, timeout=30)
             cursor = conn.cursor()
             
             # 先删除相关的导出记录
@@ -271,7 +267,7 @@ class ReportStorage:
             bool: 是否更新成功
         """
         try:
-            conn = sqlite3.connect(self.db_path)
+            conn = sqlite3.connect(self.db_path, timeout=30)
             cursor = conn.cursor()
             
             cursor.execute('''
@@ -303,7 +299,7 @@ class ReportStorage:
             bool: 是否记录成功
         """
         try:
-            conn = sqlite3.connect(self.db_path)
+            conn = sqlite3.connect(self.db_path, timeout=30)
             cursor = conn.cursor()
             
             cursor.execute('''
@@ -332,7 +328,7 @@ class ReportStorage:
             List[Dict[str, Any]]: 导出历史记录
         """
         try:
-            conn = sqlite3.connect(self.db_path)
+            conn = sqlite3.connect(self.db_path, timeout=30)
             cursor = conn.cursor()
             
             cursor.execute('''
@@ -367,7 +363,7 @@ class ReportStorage:
             Dict[str, Any]: 统计信息
         """
         try:
-            conn = sqlite3.connect(self.db_path)
+            conn = sqlite3.connect(self.db_path, timeout=30)
             cursor = conn.cursor()
             
             # 总报告数

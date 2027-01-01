@@ -1,6 +1,7 @@
 {
   "database": {
     "path": "chat_analyzer.db",
+    "cache_kib": 16384,
     "max_connections": 20
   },
   "memory": {
@@ -14,7 +15,7 @@
     "encoding_retry_count": 3
   },
   "api": {
-    "host": "0.0.0.0",
+    "host": "127.0.0.1",
     "port": 5000,
     "debug": false
   },

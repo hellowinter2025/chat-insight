@@ -3,6 +3,7 @@ import json
 import os
 import re
 import sqlite3
+from core.sqlite_options import configure_cache
 import threading
 from concurrent.futures import ThreadPoolExecutor, as_completed
 from datetime import datetime
@@ -151,6 +152,14 @@ def parse_nt_elements(elements: Any) -> Tuple[str, str]:
     return ' '.join(texts).strip(), msg_type
 
 
+def is_self_qq_message(msg, sender_uin, self_uin, sender_uid=None, self_uid=None):
+    return bool(msg.get('isSend') is True or msg.get('is_sender') is True
+                or msg.get('direction') == 'outgoing' or str(msg.get('sendType')) in ('1', '2')
+                or (self_uid and sender_uid and str(sender_uid) == str(self_uid))
+                or (self_uin and sender_uin and str(sender_uin) == str(self_uin))
+                or str(sender_uin) == 'self')
+
+
 def normalize_qq_raw_message(msg: Dict[str, Any], self_uin: Optional[str] = None,
                              self_uid: Optional[str] = None) -> Dict[str, Any]:
     """兼容三种格式：CleanMessage(导出JSON) / RawMessage(/api/messages/fetch) / 旧版 type_1。"""
@@ -219,19 +228,7 @@ def normalize_qq_raw_message(msg: Dict[str, Any], self_uin: Optional[str] = None
     ) else ''
     # 群内展示主名：群名片 > QQ原昵称 > 非备注的name；绝不把好友备注当主名
     sender_name = group_card or nick or valid_name_field or (remark if not is_system else '')
-    send_type = msg.get('sendType')
-    is_self = False
-    if not is_system:
-        if msg.get('isSend') is True or msg.get('is_sender') is True or msg.get('direction') == 'outgoing':
-            is_self = True
-        elif str(send_type) in ('1', '2') and send_type is not None:
-            is_self = True
-        elif self_uid_norm and sender_uid and str(sender_uid) == self_uid_norm:
-            is_self = True
-        elif self_uin_norm and sender_uin and str(sender_uin) == self_uin_norm:
-            is_self = True
-        elif sender_uin and str(sender_uin) == 'self':
-            is_self = True
+    is_self = not is_system and is_self_qq_message(msg, sender_uin, self_uin_norm, sender_uid, self_uid_norm)
 
     ts_raw = msg.get('msgTime') or msg.get('timestamp') or msg.get('time') or msg.get('createTime')
     # CleanMessage 的 time 字段形如 YYYY-MM-DD HH:MM:SS，优先数字时间戳
@@ -306,7 +303,7 @@ class QQMessageStore:
         self.conn.execute('PRAGMA journal_mode=WAL')
         self.conn.execute('PRAGMA synchronous=NORMAL')
         self.conn.execute('PRAGMA busy_timeout=60000')
-        self.conn.execute('PRAGMA cache_size=-262144')
+        configure_cache(self.conn)
         self.conn.execute('PRAGMA temp_store=MEMORY')
         self.conn.execute('PRAGMA mmap_size=1073741824')
         self.conn.execute('PRAGMA wal_autocheckpoint=20000')
@@ -499,9 +496,21 @@ class QQParser:
             raise FileNotFoundError(f"文件夹不存在: {folder_path}")
 
         # 跳过索引/元数据文件，优先尝试解析 QCE 会话导出文件
+        # Keep the manifest's session metadata and never import a chunk separately.
+        paths = list(folder.rglob('*.json'))
+        chunks = set()
+        for path in paths:
+            if path.name.lower() != 'manifest.json':
+                continue
+            try:
+                manifest = safe_json_load(str(path))
+                for part in manifest.get('chunks') or []:
+                    chunks.add(self._chunk_path(path, part))
+            except (ValueError, AttributeError, OSError):
+                pass  # The parser will report the offending manifest.
         candidates = [
-            p for p in folder.rglob('*.json')
-            if p.name.lower() not in ('index.json', 'package.json', 'config.json', 'manifest.json')
+            p for p in paths if p.resolve() not in chunks
+            if p.name.lower() not in ('index.json', 'package.json', 'config.json')
         ]
         candidates.sort(key=lambda x: x.stat().st_size)
         total_files = len(candidates)
@@ -563,6 +572,16 @@ class QQParser:
             progress_callback("QQ数据解析完成", 100, total_files)
         return results
 
+    @staticmethod
+    def _chunk_path(manifest, chunk):
+        relative = chunk.get('relativePath') or chunk.get('fileName')
+        if not relative:
+            raise ValueError('分块路径为空')
+        path = (manifest.parent / relative).resolve()
+        if manifest.parent.resolve() not in path.parents or path == manifest.resolve():
+            raise ValueError('分块路径超出导出目录')
+        return path
+
     def _parse_file(self, file_path: Path) -> Optional[Dict[str, Any]]:
         try:
             data = safe_json_load(str(file_path))
@@ -571,16 +590,12 @@ class QQParser:
             if not isinstance(data.get('messages'), list) and isinstance(data.get('chunks'), list):
                 merged = []
                 for chunk in data.get('chunks') or []:
-                    rel = (chunk or {}).get('relativePath') or (chunk or {}).get('fileName')
-                    if not rel:
-                        continue
-                    cpath = (file_path.parent / rel).resolve()
-                    if cpath.is_file():
-                        cdata = safe_json_load(str(cpath))
-                        if isinstance(cdata, dict):
-                            merged.extend(cdata.get('messages') or [])
-                        elif isinstance(cdata, list):
-                            merged.extend(cdata)
+                    cpath = self._chunk_path(file_path, chunk)
+                    cdata = safe_json_load(str(cpath))
+                    rows = cdata.get('messages') if isinstance(cdata, dict) else cdata
+                    if not isinstance(rows, list):
+                        raise ValueError(f'分块不可用: {cpath.name}')
+                    merged.extend(rows)
                 data['messages'] = merged
             if not isinstance(data.get('messages'), list):
                 return {'filename': file_path.name, 'error': '非聊天导出文件'}
@@ -643,7 +658,7 @@ class QQParser:
                 uin = normalize_uin(sender.get('uin')) or normalize_uin(msg.get('senderUin'))
                 uid = normalize_uin(sender.get('uid')) or normalize_uin(msg.get('uid'))
                 name = sender.get('name') or ''
-                is_out = is_self_qq_message(msg, uin, self_uin)
+                is_out = is_self_qq_message(msg, uin, self_uin, uid, chat_info.get('selfUid'))
                 if not is_out and uin and uin != self_uin:
                     opponent_uin = uin
                     opponent_name = name or opponent_name

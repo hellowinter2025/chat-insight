@@ -11,10 +11,12 @@
 """
 import base64
 import hashlib
+from weakref import WeakValueDictionary
 import json
 import os
 import re
 import sqlite3
+from core.sqlite_options import configure_cache
 import threading
 import time
 from pathlib import Path
@@ -23,10 +25,13 @@ from typing import Any, Dict, List, Optional, Tuple
 import requests
 
 from core.config import config
+from core.cache import QueryCache
 from parsers.moect_mcp import moect_data_dir
 
 PROJECT_ROOT = Path(__file__).resolve().parent.parent
-CACHE_DIR = PROJECT_ROOT / 'data' / 'avatar_cache'
+CACHE_DIR = Path(config.get('database.path')).resolve().parent / 'data' / 'avatar_cache'
+if Path(config.get('database.path')).name != 'chat_analyzer.db':
+    CACHE_DIR /= hashlib.sha256(str(Path(config.get('database.path')).resolve()).encode()).hexdigest()[:16]
 CACHE_DIR.mkdir(parents=True, exist_ok=True)
 
 CACHE_TTL_SECONDS = 7 * 86400  # 本地缓存 7 天
@@ -41,7 +46,7 @@ _MIME_BY_MAGIC = [
 ]
 
 _locks_guard = threading.Lock()
-_user_locks: Dict[int, threading.Lock] = {}
+_user_locks = WeakValueDictionary()
 _fail_cache: Dict[int, float] = {}  # user_id -> fail timestamp
 _paths_cache: Dict[str, Any] = {'ts': 0.0, 'paths': None}
 
@@ -262,6 +267,8 @@ def normalize_avatar_ref(user_id: int) -> str:
 
 def _download_image(url: str, timeout: float = 7.0) -> Optional[Tuple[bytes, str, str]]:
     """服务端联网下载头像：直连优先，失败回退系统代理；避免携带 Referer 防盗链。"""
+    if os.environ.get("CHAT_INSIGHT_OFFLINE") == "1":
+        return None
     headers = {
         'User-Agent': 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/126.0.0.0 Safari/537.36',
         'Referer': '',
@@ -531,21 +538,21 @@ def prewarm_avatar_cache(workers: int = 8) -> Dict[str, int]:
 
 # ---------------- 报告头像归一化（兼容新报告与历史旧报告） ----------------
 
-_dir_cache: Dict[str, Any] = {'ts': 0.0, 'data': None}
+_dir_cache = QueryCache(capacity=1)
 _DIR_TTL = 60.0
 
 
 def _load_avatar_directory() -> Dict[str, Any]:
     """构建 user_id / 昵称 / 群聊名 -> 用户头像目录索引（60 秒内存缓存）。"""
-    now = time.time()
-    if _dir_cache['data'] is not None and now - _dir_cache['ts'] < _DIR_TTL:
-        return _dir_cache['data']
-
     path = _db_path()
+    return _dir_cache.get('avatars', _DIR_TTL, lambda: _build_avatar_directory(path), path)
+
+
+def _build_avatar_directory(path):
     conn = sqlite3.connect(f'file:{Path(path).as_posix()}?mode=ro', uri=True, timeout=10)
     try:
         conn.execute('PRAGMA mmap_size=1073741824')
-        conn.execute('PRAGMA cache_size=-262144')
+        configure_cache(conn)
     except sqlite3.Error:
         pass
     by_id: Dict[int, Dict[str, Any]] = {}
@@ -589,8 +596,6 @@ def _load_avatar_directory() -> Dict[str, Any]:
         conn.close()
 
     data = {'by_id': by_id, 'by_name': by_name, 'by_group_name': by_group_name}
-    _dir_cache['data'] = data
-    _dir_cache['ts'] = now
     return data
 
 
@@ -719,7 +724,7 @@ _local_avatars_cache: Dict[str, Any] = {'ts': 0.0, 'by_name': {}}
 # 群成员头像：在线下载失败负缓存（token -> 失败时间戳）与按 token 的在途去重锁
 _gm_fail_cache: Dict[str, float] = {}
 _gm_inflight_guard = threading.Lock()
-_gm_inflight: Dict[str, threading.Lock] = {}
+_gm_inflight = WeakValueDictionary()
 
 
 def _gm_token_lock(token: str) -> threading.Lock:

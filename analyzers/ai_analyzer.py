@@ -19,6 +19,30 @@ class NVIDIAAnalyzer:
             "Content-Type": "application/json"
         })
     
+    @classmethod
+    def configured(cls, settings):
+        analyzer = cls(settings["api_key"], settings.get("model") or "qwen/qwen3.5-397b-a17b")
+        base = (settings.get("base_url") or "https://integrate.api.nvidia.com").rstrip("/")
+        if not base.endswith("/chat/completions"):
+            base += "/chat/completions" if base.endswith("/v1") else "/v1/chat/completions"
+        analyzer.invoke_url = base
+        return analyzer
+
+    def summarize_counts(self, stats):
+        # An allowlist avoids accidentally sending names, keywords, or original messages.
+        fields = ("total_messages", "active_days", "sent_messages", "received_messages",
+                  "private_messages", "group_messages", "avg_words_per_message")
+        counts = {key: stats[key] for key in fields if isinstance(stats.get(key), (int, float))}
+        prompt = "根据以下汇总数字用中文简要说明聊天活跃度与收发比例，避免推断性格或私生活。" + json.dumps(counts)
+        response = self._make_request({"model": self.model, "messages": [{"role": "user", "content": prompt}]})
+        try:
+            summary = response["choices"][0]["message"]["content"]
+            if isinstance(summary, str) and summary.strip():
+                return {"summary": summary}
+        except (TypeError, KeyError, IndexError):
+            pass
+        return {"error": "服务未返回点评，请检查模型、地址和密钥。"}
+
     def _load_api_key(self) -> str:
         """从配置文件加载API密钥"""
         try:
