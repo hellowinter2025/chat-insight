@@ -171,7 +171,7 @@ public partial class MainWindow
         finally { File.Delete(temp); }
     }
 
-    record Picture(string Id, string Name, string Kind = "");
+    record Picture(string Id, string Name, string Kind = "", bool Core = true);
     record StyleOptions(string mode, string theme, string format, string ratio, double scale,
                         string privacy, string nameMode = "nickname", string title = "", string signature = "");
 
@@ -188,7 +188,7 @@ public partial class MainWindow
         "poster" => [new("poster","群聊海报")],
         "long" => [new("long","整份报告长图")],
         "sheet" => [new("sheet","九图合一")],
-        _ => Items(catalog[mode]!).Select(x => new Picture(S(x,"id"), S(x,"name"), S(x,"kind"))).ToArray()
+        _ => Items(catalog[mode]!).Select(x => new Picture(S(x,"id"), S(x,"name"), S(x,"kind"), x["isCore"]?.GetValue<bool>() ?? true)).ToArray()
     };
 
     static BitmapImage Bitmap(byte[] bytes, int width = 0)
@@ -204,27 +204,32 @@ public partial class MainWindow
         return bmp;
     }
 
-    async Task<byte[]> Render(Picture picture, StyleOptions options)
+    async Task<byte[]> Render(Picture picture, StyleOptions options, string jobId = "default")
     {
         var payload = JsonSerializer.SerializeToNode(options)!;
         payload["id"] = picture.Id;
-        if (await Viewer.ExecuteScriptAsync($"desktopRender.start({payload.ToJsonString()})") != "true")
+        var jid = JsonSerializer.Serialize(jobId);
+        if (await Viewer.ExecuteScriptAsync($"desktopRender.start({payload.ToJsonString()}, {jid})") != "true")
             throw new IOException("无法启动图片绘制。");
-        for (int i = 0; i < 1200; i++)
+        try
         {
-            await Task.Delay(80);
-            var result = JsonNode.Parse(await Viewer.ExecuteScriptAsync("desktopRender.status()"))!;
-            if (S(result,"state") == "error") throw new IOException(S(result,"error"));
-            if (S(result,"state") != "ready") continue;
-            var buffer = new StringBuilder();
-            for (int offset = 0; offset < N(result,"length"); offset += 524288)
-                buffer.Append(JsonSerializer.Deserialize<string>(await Viewer.ExecuteScriptAsync($"desktopRender.chunk({offset})")));
-            var bytes = Convert.FromBase64String(buffer.ToString());
-            if (bytes.Length < 128 || (options.format == "jpg" ? bytes[0] != 255 : bytes[0] != 137))
-                throw new IOException("未生成有效图片。");
-            return bytes;
+            for (int i = 0; i < 1200; i++)
+            {
+                await Task.Delay(80);
+                var result = JsonNode.Parse(await Viewer.ExecuteScriptAsync($"desktopRender.status({jid})"))!;
+                if (S(result,"state") == "error") throw new IOException(S(result,"error"));
+                if (S(result,"state") != "ready") continue;
+                var buffer = new StringBuilder();
+                for (int offset = 0; offset < N(result,"length"); offset += 524288)
+                    buffer.Append(JsonSerializer.Deserialize<string>(await Viewer.ExecuteScriptAsync($"desktopRender.chunk({offset}, {jid})")));
+                var bytes = Convert.FromBase64String(buffer.ToString());
+                if (bytes.Length < 128 || (options.format == "jpg" ? bytes[0] != 255 : bytes[0] != 137))
+                    throw new IOException("未生成有效图片。");
+                return bytes;
+            }
+            throw new IOException("绘制超时，请重试。");
         }
-        throw new IOException("绘制超时，请重试。");
+        finally { await Viewer.ExecuteScriptAsync($"desktopRender.drop({jid})"); }
     }
 
     async Task<string[]> SavePictures(string root, Picture[] pictures, StyleOptions options, bool archive,

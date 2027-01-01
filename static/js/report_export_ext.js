@@ -408,7 +408,7 @@ window.ReportExportExt = {
                 };
             }), { startRank: 1 });
 
-            pushPages('highRatio', '我最主动（发送占比）', '好友多维榜单', '我发送条数占双方私聊比例最高的好友', (social.high_send_ratio || []).slice(0, limit).map(r => {
+            pushPages('highRatio', '我最主动（发送占比）', '好友多维榜单', '双方私聊合计超过 150 条的好友中，我发送占比最高者', (social.high_send_ratio || []).filter(r => Number(r.sent_count || 0) + Number(r.received_count || 0) > 150).slice(0, limit).map(r => {
                 const uid = resolveUid(r.friend_name, r.user_id);
                 const pct = Number(r.sent_ratio || 0);
                 return {

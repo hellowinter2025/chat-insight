@@ -1252,8 +1252,9 @@ class UnifiedReportGenerator:
                 'by_words': rank_by('word_count'),
                 'high_send_ratio': [
                     {'friend_name': name, 'sent_ratio': stats['sent_ratio'], 'sent_count': stats['sent_count'], 'received_count': stats['received_count'], 'user_id': stats.get('user_id'), 'avatar': stats.get('avatar', '')}
-                    for name, stats in sorted(friend_stats.items(), key=lambda x: x[1]['sent_ratio'], reverse=True)[:ranking_limit]
-                ],
+                    for name, stats in sorted(friend_stats.items(), key=lambda x: x[1]['sent_ratio'], reverse=True)
+                    if stats['message_count'] > 150
+                ][:max(ranking_limit, 100)],
                 'low_send_ratio': [
                     {'friend_name': name, 'sent_ratio': stats['sent_ratio'], 'sent_count': stats['sent_count'], 'received_count': stats['received_count'], 'user_id': stats.get('user_id'), 'avatar': stats.get('avatar', '')}
                     for name, stats in sorted(friend_stats.items(), key=lambda x: x[1]['sent_ratio'])[:ranking_limit]

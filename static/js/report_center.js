@@ -1122,7 +1122,12 @@
             const am = avatarMetaFor(item.friend_name, item.user_id, item.avatar);
             return { ...item, ...am, valueText: `${fmt(item.message_count)} 条` };
         });
-        const highRatio = (social.high_send_ratio || []).slice(0, reportRankLimit).map(item => {
+        const highRatio = (social.high_send_ratio || []).filter(item => {
+            const total = (item.sent_count != null || item.received_count != null)
+                ? Number(item.sent_count || 0) + Number(item.received_count || 0)
+                : Number(item.message_count || 0);
+            return total > 150;
+        }).slice(0, reportRankLimit).map(item => {
             const meta = findRankingMeta(rankings, item.friend_name, item.user_id);
             return {
                 ...meta, ...item,
@@ -1145,7 +1150,7 @@
                     ${renderRankBoard('我发送最多', '我主动发出的消息最多', sentRanking, '仅一对一私聊 · 数值=仅我发出的私聊条数')}
                     ${renderRankBoard('我接收最多', '对方发给我的消息最多', receivedRanking, '仅一对一私聊 · 数值=对方发来的私聊条数')}
                     ${renderRankBoard('文字最多', '双方合计聊天字数最高', wordRanking, '仅一对一私聊 · 数值=我发+对方文本/回复/转发字符（含标点），非仅我发')}
-                    ${renderRankBoard('我最主动', '发送占比最高', highRatio, '仅一对一私聊 · 我发条数÷双方总条数，未设最低消息数门槛（小样本可能偏高）')}
+                    ${renderRankBoard('我最主动', '发送占比最高', highRatio, '仅一对一私聊 · 我发条数÷双方总条数，默认仅统计双方合计超过 150 条的好友（小样本不计入）')}
                     ${renderGroupRankBoard('群聊热度', '主口径计入的群消息量排行', groupRanking, '按主口径计入的群消息（全部群我发的+≤80人小群他人，不含大群他人）；下方字数为这部分合计字数')}
                 </div>
             </section>

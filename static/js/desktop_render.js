@@ -3,8 +3,11 @@
     const engine = window.ReportExporter;
     const data = () => window.__CURRENT_REPORT_DATA__;
     const blocks = () => engine.discoverBlocks(document.querySelector('.report-rendered'), true);
-    const cards = mode => engine.getCatalog(data(), mode).map(({id, name}) => ({id, name}));
-    let job, pages;
+    const cards = mode => engine.getCatalog(data(), mode)
+        .map(({id, name, kind, isCore}) => ({id, name, kind: kind || '', isCore: isCore !== false}));
+    const jobs = new Map();
+    let pages, previewJob = null;
+
     function catalog() {
         return {
             group: data().report_type === 'group',
@@ -13,6 +16,16 @@
             blocks: blocks().map(({key, label, kind}) => ({id:key, name:label, kind}))
         };
     }
+
+    function toBase64(blob) {
+        return new Promise((resolve, reject) => {
+            const reader = new FileReader();
+            reader.onerror = () => reject(Error('读取图片失败'));
+            reader.onload = () => resolve(String(reader.result || '').split(',')[1] || '');
+            reader.readAsDataURL(blob);
+        });
+    }
+
     async function render(o) {
         await document.fonts.ready;
         const report = data();
@@ -56,25 +69,80 @@
         if (!canvas?.width) throw Error('未生成图片');
         return engine.encodeCanvasFast(canvas, o.format, 0.94);
     }
-    function start(options) {
-        const current = job = {state:'busy'};
-        render(options).then(blob => new Promise((resolve,reject) => {
-            if (!blob?.size) return reject(Error('生成的图片为空'));
-            const reader = new FileReader();
-            reader.onerror = () => reject(Error('读取图片失败'));
-            reader.onload = () => resolve(reader.result.split(',')[1]);
-            reader.readAsDataURL(blob);
-        })).then(result => {
+
+    function start(options, id = 'default') {
+        const current = {state:'busy'};
+        jobs.set(id, current);
+        render(options).then(toBase64).then(result => {
             current.data = result;
             current.state = 'ready';
         }).catch(e => {current.state = 'error'; current.error = String(e);});
         return true;
     }
+
+    // 卡片模式批量缩略图预览：复用网页导出引擎的共享头像预载与并行编码，逐张入队。
+    async function runPreview(o) {
+        const job = previewJob = {state: 'busy', error: '', total: 0, done: 0, items: {}, errors: {}};
+        try {
+            await document.fonts.ready;
+            const report = data();
+            const args = {
+                ...o, strict: false, format: 'png',
+                catalogMode: o.mode === 'full' ? 'full' : 'nine'
+            };
+            const catalogAll = engine.getCatalog(report, args.catalogMode);
+            const only = Array.isArray(args.only) && args.only.length ? new Set(args.only) : null;
+            job.total = catalogAll.filter(d => !only || only.has(d.id)).length;
+            await engine.renderCards(report, {
+                ...args,
+                only: args.only,
+                concurrency: o.concurrency || 8,
+                shouldStop: () => job !== previewJob,
+                onCard: async card => {
+                    if (job !== previewJob) return;
+                    try {
+                        const blob = await engine.encodeCanvasFast(card.canvas, 'png', 0.9);
+                        if (job !== previewJob) return;
+                        job.items[card.id] = await toBase64(blob);
+                    } catch (e) {
+                        if (job === previewJob) job.errors[card.id] = String(e?.message || e);
+                    } finally {
+                        if (job === previewJob) job.done += 1;
+                        card.canvas.width = card.canvas.height = 1;
+                    }
+                }
+            });
+            if (job !== previewJob) return;
+            job.state = 'ready';
+        } catch (e) {
+            if (job === previewJob) { job.state = 'error'; job.error = String(e?.message || e); }
+        }
+    }
+
     window.desktopRender = {
         catalog, start,
-        status: () => ({state: job.state, error: job.error, length: job.data?.length || 0}),
-        chunk: offset => job.data.slice(offset, offset + 524288),
-        release: () => {job = pages = null;},
+        status: (id = 'default') => {
+            const j = jobs.get(id) || {};
+            return {state: j.state || 'idle', error: j.error, length: j.data?.length || 0};
+        },
+        chunk: (offset, id = 'default') => jobs.get(id)?.data?.slice(offset, offset + 524288) || '',
+        drop: (id = 'default') => { jobs.delete(id); return true; },
+        preview: {
+            start: o => { runPreview(o); return true; },
+            status: () => previewJob
+                ? {state: previewJob.state, error: previewJob.error, total: previewJob.total, done: previewJob.done}
+                : {state: 'idle', total: 0, done: 0},
+            readyIds: () => Object.keys(previewJob?.items || {}),
+            take: id => {
+                const p = previewJob;
+                if (!p || !(id in p.items)) return '';
+                const v = p.items[id];
+                delete p.items[id];
+                return v;
+            },
+            cancel: () => { previewJob = null; return true; }
+        },
+        release: () => { jobs.clear(); pages = null; previewJob = null; },
         async prepare() {
             await document.fonts.ready;
             await Promise.allSettled([...document.images].map(img => img.decode()));

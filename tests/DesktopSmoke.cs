@@ -52,9 +52,18 @@ public partial class MainWindow
                 if (title == "导出报告图片")
                 {
                     if (FindByName<ComboBox>(w,"图片主题").Items.Count < 11) throw new Exception("Missing themes");
-                    Click(w,"预览当前项");
-                    for (int n=0;n<200 && !Descendants<Image>(w).Any(im => im.Source != null);n++) await Task.Delay(100);
-                    if (!Descendants<Image>(w).Any(im => im.Source != null)) throw new Exception("Missing preview");
+                    if (FindByName<ComboBox>(w,"隐私").SelectedItem?.ToString() != "显示真实头像")
+                        throw new Exception("Default privacy should be real avatar");
+                    if (Descendants<Button>(w).Any(b => b.Content?.ToString() == "预览当前项"))
+                        throw new Exception("Manual preview button should be removed");
+                    int checks = Descendants<CheckBox>(w).Count(c => Equals(c.Content, "导出"));
+                    if (checks < 1) throw new Exception("Expected card checkboxes in grid");
+                    // 实时预览无需点击按钮，等待全部卡片缩略图自动绘制完成
+                    for (int n=0;n<400 && Descendants<Image>(w).Count(im => im.Source != null) < checks;n++) await Task.Delay(100);
+                    int loaded = Descendants<Image>(w).Count(im => im.Source != null);
+                    if (loaded < checks) throw new Exception($"Live preview incomplete: {loaded}/{checks}");
+                    File.AppendAllText(Path.Combine(folder, "smoke.txt"), $"导出预览 {loaded}/{checks} 张自动完成\n");
+                    await Task.Delay(300);
                 }
                 await Task.Delay(200);
                 Screenshot(w, Path.Combine(folder, title + ".png"));
@@ -65,7 +74,7 @@ public partial class MainWindow
         throw new Exception("Missing native dialog " + title);
     }
 
-    partial async void CheckWindow()
+    async partial void CheckWindow()
     {
         if (database == null) return;
         var folder = Path.GetDirectoryName(Path.GetFullPath(database))!;

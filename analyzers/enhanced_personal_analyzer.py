@@ -360,8 +360,10 @@ class PersonalReportAnalyzer:
                     'receive_ratio': round((1 - sent_ratio) * 100, 2)
                 })
         
-        # 按发送比例排序
-        high_send_ratio = sorted(ratio_data, key=lambda x: x['sent_ratio'], reverse=True)[:20]
+        # 按发送比例排序（我最主动默认要求双方合计 >150 条，避免小样本偏高）
+        high_send_ratio = sorted(
+            (r for r in ratio_data if r['total_count'] > 150),
+            key=lambda x: x['sent_ratio'], reverse=True)[:20]
         low_send_ratio = sorted(ratio_data, key=lambda x: x['sent_ratio'])[:20]
         
         return {
