@@ -1030,6 +1030,7 @@ def api_update_user(user_id):
             if not conn.execute('UPDATE users SET real_name = ? WHERE id = ?', (real_name, user_id)).rowcount:
                 return jsonify(status='error', message='联系人不存在'), 404
             conn.commit()
+        bump_cache_epoch()
         return jsonify({'status': 'success', 'message': '用户信息更新成功'})
     except Exception as exc:
         return jsonify({'status': 'error', 'message': str(exc)}), 500

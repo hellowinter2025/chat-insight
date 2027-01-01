@@ -86,6 +86,19 @@ internal sealed class Backend : IDisposable
         return json;
     }
 
+    public async Task<byte[]?> Bytes(string path, CancellationToken cancel = default)
+    {
+        using var linked = CancellationTokenSource.CreateLinkedTokenSource(cancel, shutdown.Token);
+        try
+        {
+            using var res = await http.GetAsync(path, HttpCompletionOption.ResponseContentRead, linked.Token);
+            if (!res.IsSuccessStatusCode) return null;
+            return await res.Content.ReadAsByteArrayAsync(linked.Token);
+        }
+        catch (OperationCanceledException) { throw; }
+        catch { return null; }
+    }
+
     internal sealed class QqRunningException : IOException { }
 
     public async Task<JsonNode> Wait(string scope, JsonNode start, Action<string, int> progress)

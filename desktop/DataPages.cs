@@ -338,50 +338,7 @@ public partial class MainWindow
         await Change();
     }
 
-    async Task People()
-    {
-        var filter = Field("搜索联系人");
-        var list = Selector("联系人");
-        var name = Field("实名");
-        var people = await api.Call("users");
-        list.ItemsSource = Options(people, x =>
-            $"{S(x, "real_name")}　·　{S(x, "nickname")}　·　{Platform(x)}　{S(x, "identifier")}　·　{N(x,"message_count"):N0} 条");
-        list.SelectionChanged += (_, _) => name.Text = list.SelectedItem == null ? "" : S(Selected(list), "real_name");
-        var source = Choice("平台", ["全部平台", "QQ", "微信"]);
-        var kind = Choice("会话类型", ["全部会话", "私聊", "群聊"]);
-        var count = Hint("");
-        void Filter()
-        {
-            list.Items.Filter = item => item is Option o &&
-                (kind.SelectedIndex == 0 || (kind.SelectedIndex == 2) == o.Data["is_group_chat"]?.GetValue<bool>()) &&
-                (source.SelectedIndex == 0 || Platform(o.Data) == (string)source.SelectedItem) &&
-                o.Caption.Contains(filter.Text.Trim(), StringComparison.OrdinalIgnoreCase);
-            count.Text = $"共 {list.Items.Count:N0} 项";
-        }
-        filter.TextChanged += (_, _) => Filter();
-        source.SelectionChanged += (_, _) => Filter();
-        kind.SelectionChanged += (_, _) => Filter();
-        Filter();
-        var remark = Field("QQ 备注");
-        var parsed = Hint("解析只提供建议，保存实名才会改动联系人。");
-        Add(Card(Text("搜索昵称、实名或账号", 17, true), Row(source, kind, count), filter, list),
-            Card(Text("解析 QQ 备注", 17, true), remark, Row(ActionButton("解析备注", async () =>
-            {
-                var record = (await api.Call("parse/qq-remark", new { remark = remark.Text.Trim() }))["result"]!;
-                var value = S(record, "real_name");
-                parsed.Text = value == "" ? "暂未识别出姓名。" : $"识别结果　{value}。已填入下方实名，请核对后保存。";
-                if (value != "") name.Text = value;
-            }), parsed)),
-            Card(Text("修改实名", 17, true), Hint("跨平台导出私聊时，相同实名会合并。此处只修改本地记录。"),
-                name, Row(ActionButton("保存实名", async () =>
-                {
-                    var person = Selected(list);
-                    if (string.IsNullOrWhiteSpace(name.Text)) throw new ArgumentException("实名不能为空。");
-                    await api.Call($"users/{person["id"]}", new { real_name = name.Text.Trim() }, HttpMethod.Put);
-                    await Navigate(Page.People);
-                    Status("实名已更新。");
-                }, true))));
-    }
+    // 用户实名配置页见 PeoplePage.cs。
 
     async Task Settings()
     {

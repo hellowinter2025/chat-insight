@@ -29,6 +29,7 @@ public partial class MainWindow : Window
     int historyPage, dataPage;
     string dataTable = "chat_messages", dataSearch = "", historyKind = "";
     string? database;
+    CancellationTokenSource pageCancel = new();
 
     public MainWindow()
     {
@@ -69,6 +70,8 @@ public partial class MainWindow : Window
     {
         closed = true;
         logTimer.Stop();
+        pageCancel.Cancel();
+        pageCancel.Dispose();
         Viewer.Dispose();
         api.Dispose();
     }
@@ -125,6 +128,9 @@ public partial class MainWindow : Window
     async Task Navigate(Page page)
     {
         logTimer.Stop();
+        pageCancel.Cancel();
+        pageCancel.Dispose();
+        pageCancel = new CancellationTokenSource();
         navigating = true;
         Navigation.SelectedIndex = (int)page;
         navigating = false;
