@@ -14,7 +14,7 @@ class StatisticsProcessor:
         # 初始化jieba
         jieba.initialize()
         # 添加自定义词典（可以根据需要添加聊天常用词）
-        jieba.add_word("哈哈哈")
+        jieba.add_word("哈哈")
         jieba.add_word("笑死")
         
     def get_message_ranking(self, limit=20):
