@@ -75,8 +75,20 @@ def main():
         print(f"  访问地址: http://127.0.0.1:{port}" + (f"（监听 {host}:{port}）" if host not in ('127.0.0.1', 'localhost') else ''))
         print(f"  数据库文件: {db_desc}")
         print(f"  {_path_status(config.get('paths.wechat_data', ''), '微信数据目录')}")
-        print(f"  {_path_status(config.get('paths.qce_dir', ''), 'QQ QCE 目录')}")
-        print(f"  {_path_status(config.get('paths.moect_mcp', ''), 'Moect MCP 程序')}")
+        from parsers.moect_mcp import moect_detection
+        from parsers.qce_client import qce_detection
+        moect_info = moect_detection(config.get('paths.moect_mcp', '') or None)
+        moect_exe = moect_info.get('exe') or ''
+        moect_desc = moect_exe or '未检测到（需安装第三方工具 Moect：https://github.com/mofan6/Moect/releases）'
+        if moect_exe and moect_info.get('source') == 'detected':
+            moect_desc += '（自动检测）'
+        print(f"  Moect MCP 程序: {moect_desc}")
+        qce_info = qce_detection()
+        qce_dir_print = qce_info.get('dir') if qce_info.get('launcher_exists') else ''
+        qce_desc = qce_dir_print or '未检测到（需安装第三方工具 QQ Chat Exporter：https://github.com/shuakami/qq-chat-exporter/releases）'
+        if qce_dir_print and qce_info.get('source') == 'detected':
+            qce_desc += '（自动检测）'
+        print(f"  QQ QCE 目录: {qce_desc}")
         print(f"  调试模式: {'开启' if debug else '关闭'} · 后台预热: 头像缓存、关键词分词（不阻塞访问）")
         print(f"  启动总耗时: {time.time() - started:.2f}s")
         print("=" * 60)

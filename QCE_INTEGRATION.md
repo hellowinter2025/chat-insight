@@ -1,6 +1,11 @@
-# QCE（QQ Chat Exporter）免手动导出集成
+# QCE（QQ Chat Exporter）集成说明
 
-本项目已内置对 **QCE v6.4.4**（Framework / NapCat 模式）的直连集成，无需每次手动导出 JSON 再导入。
+> **第三方项目说明**：**QQ Chat Exporter（QCE）** 是由 shuakami 开发的 QQ 聊天记录导出工具，基于 NapCatQQ（QQ NT）实现，采用 GPL-3.0 许可。
+> - 项目仓库：<https://github.com/shuakami/qq-chat-exporter> · 发布下载：<https://github.com/shuakami/qq-chat-exporter/releases> · 使用手册：<https://github.com/shuakami/qq-chat-exporter/wiki/使用手册>
+> - 本项目**不包含、不修改、不再分发** QCE 或 NapCatQQ；三者没有隶属或合作关系，仅在同一台电脑上通过 QCE 的本地 HTTP API / 本地桥接或读取其导出文件互操作。
+> - 本项目已适配 **QCE v6.4.x（Windows Framework 模式，QQ NT）**；如 QCE 更新导致接口变化，请以 QCE 官方文档为准。
+
+本项目内置对 **QQ Chat Exporter（QCE）v6.4.x**（Framework / NapCat 模式；已验证 v6.4.4）的直连集成，无需每次手动导出 JSON 再导入。QCE 为第三方独立项目，不随本仓库分发。
 
 ## 一键使用流程
 
@@ -28,10 +33,11 @@
 
 ## 路径与鉴权配置
 
-- QCE 目录：在 `config.json` 的 `paths.qce_dir` 中配置（可在「配置管理 → 数据与集成路径」修改），或在 `paths.qce_dir` 中填入你的 QCE v6.4.4 安装目录。
-- 默认服务端口：`40653`（`paths.qce_port` 或环境变量 `QCE_SERVER_PORT`）。
+- QCE 安装目录自动定位顺序：显式配置（`paths.qce_dir`）→ 环境变量 `QCE_HOME` / `QCE_DIR` → Windows 卸载注册表（`DisplayName`/`Publisher` 含 QQ Chat Exporter / NapCat / QCE 的项）→ 配置目录上级 `QCE*` 文件夹 → 常见位置扫描（`Program Files`、`%LOCALAPPDATA%`、文档 / 桌面 / 下载、应用所在目录的上层相邻目录，以及盘符根目录下名称含 `qce` / `chat-exporter` / `napcat` 且包含 `napimain.exe`、`launcher-user.bat` 或 `napiLoader.bat` 的目录）。可在「数据导入 → 第三方导出工具集成」卡片点击**自动检测并填入配置**，或在「配置管理 → 数据与集成路径」修改 `paths.qce_dir`。
+- 默认服务端口：`40653`（`paths.qce_port` 或环境变量 `QCE_SERVER_PORT`）；插件本地桥接默认 `40654`。
 - Token：自动读取 `%USERPROFILE%\.qq-chat-exporter\security.json` 的 `accessToken`；如自定义了 `QCE_CONFIG_DIR`，可在配置页手动填写 `paths.qce_token`。
 - 本机客户端请求自动绕过系统代理（`trust_env=False`），避免本地回环请求被 `HTTP_PROXY` 转发。
+- 一键检测与连通性测试接口：`GET /api/integrations/status`、`POST /api/integrations/detect`（`{"platform": "qce", "apply": true}`）、`POST /api/integrations/test`（`{"platform": "qce"}`）。
 
 ## 相关源码模块
 

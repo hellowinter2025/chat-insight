@@ -21,6 +21,19 @@ Chat Insight 是一个**本地优先**的聊天记录分析工作台：把 QQ �
 | 不下载媒体 | 只读取文本与元数据，不下载图片/语音/视频/文件；头像按需缓存缩略图 |
 | 数据与代码分离 | 数据库、导出、备份、日志、个人配置均在 `.gitignore` 排除，仓库只含源码与文档 |
 
+### 1.1 第三方导出工具与集成边界
+
+Chat Insight 只负责聊天记录的本地入库、统计分析与报告导出，**不包含任何聊天记录读取、解密或导出实现**。数据接入依赖两个独立的第三方开源工具（GPL-3.0，不随本仓库分发）：
+
+| 用途 | 第三方工具 | 作者 / 仓库 | 本项目对接方式 |
+|---|---|---|---|
+| 微信 4.x | **Moect**（Windows 微信聊天记录导出 / 备份 / 离线归档，提供 `MoectMCP.exe`） | mofan6 · <https://github.com/mofan6/Moect> | 本地 stdio MCP 调用（读微信快照），或解析批量导出 JSON 目录 |
+| QQ（QQ NT） | **QQ Chat Exporter（QCE）**（基于 NapCatQQ 的导出工具） | shuakami · <https://github.com/shuakami/qq-chat-exporter> | 本机 HTTP API（40653）+ 插件本地桥接（40654，只读本机缓存），或解析导出 JSON 目录 |
+
+- 本项目仅通过本机进程接口（stdio / 本地 HTTP）和用户导出的本地文件与二者互操作，不复制、不修改、不再分发其代码或二进制；许可与声明见 `THIRD_PARTY_NOTICES.md`。
+- 安装位置由 `processors/integrations.py` 统一检测（配置 → 环境变量 → Windows 卸载注册表 → 常见目录），导入页「第三方导出工具集成」卡片提供自动检测、测试连接与下载/文档入口。
+- 第三方界面与许可清单见 `THIRD_PARTY_NOTICES.md`。
+
 ---
 
 ## 2. 技术栈
@@ -34,7 +47,7 @@ Chat Insight 是一个**本地优先**的聊天记录分析工作台：把 QQ �
 | AI 分析 | OpenAI 兼容 Chat Completions 接口（默认 NVIDIA 托管端点，可配置 Base URL / 模型 / API Key） |
 | 前端 | 原生 ES2017+ JavaScript（无打包步骤）、Jinja2 模板、Bootstrap 5.3.3、Bootstrap Icons 1.11.3、Chart.js、html2canvas、JSZip |
 | 图片导出 | 浏览器 Canvas 原生绘制（1080px 宽基准）+ 前端编码 JPG/PNG + 后端 Base64 落盘到本地目录 |
-| 外部集成 | Moect 2.x（`MoectMCP.exe` stdio JSON-RPC）、QCE v6.4.4（HTTP API + 本地桥接端口） |
+| 外部集成（第三方，不随仓库分发） | 微信：Moect 2.x（`MoectMCP.exe` stdio JSON-RPC）；QQ：QQ Chat Exporter（QCE）v6.4.x（本机 HTTP API + 本地桥接端口） |
 
 ---
 
@@ -129,7 +142,8 @@ Analyze/
 ├── README.md                   # 项目说明（公开仓库首页）
 ├── docs/ARCHITECTURE.md        # 本文件：系统架构
 ├── MOECT_INTEGRATION.md        # 微信 Moect 接入说明
-├── QCE_INTEGRATION.md          # QQ QCE 接入说明
+├── QCE_INTEGRATION.md          # QQ Chat Exporter（QCE）接入说明
+├── THIRD_PARTY_NOTICES.md      # 第三方工具、前端库与依赖的许可清单
 ├── EXPORT_JSON_USAGE.md        # 按联系人导出 JSON 的字段规范
 ├── core/                       # 基础设施：配置、SQLite、日志、通用工具
 │   ├── config.py               # 配置加载（config.json + 默认值合并）
@@ -139,14 +153,15 @@ Analyze/
 ├── parsers/                    # 数据源适配与解析
 │   ├── wechat_parser.py        # 微信入口（委托 Moect 导出解析）
 │   ├── moect_parser.py         # Moect 2.x 导出目录解析
-│   ├── moect_mcp.py            # MoectMCP.exe stdio JSON-RPC 客户端
+│   ├── moect_mcp.py            # MoectMCP.exe stdio JSON-RPC 客户端 + 安装位置检测
 │   ├── moect_dedup.py          # 旧格式（无 source_id）微信消息孪生行吸收
-│   ├── qce_client.py           # QCE HTTP 客户端 + 本地桥接 + 启动辅助
+│   ├── qce_client.py           # QCE HTTP 客户端 + 本地桥接 + 启动辅助 + 安装位置检测
 │   ├── qq_parser.py            # QQ JSON 解析、消息归一化、批量入库
 │   └── qq_remark_parser.py     # QQ 备注名真实姓名解析（规则 + 学习）
 ├── processors/                 # 数据加工与后台任务
 │   ├── moect_sync.py           # 微信 Moect 直连同步引擎
 │   ├── qce_sync.py             # QQ QCE 直连同步引擎（仅本机缓存）
+│   ├── integrations.py         # 第三方导出工具集成：元数据、自动检测、状态汇总、连通性测试
 │   ├── qq_group_repair.py      # QQ 群归属修复 / 全量补导工具
 │   ├── stream_processor.py     # 流式文件分析器与通用进度跟踪
 │   ├── name_resolver.py        # QQ 备注姓名解析器
@@ -338,9 +353,9 @@ CREATE TABLE report_exports (
 
 ## 7. 数据接入层
 
-### 7.1 微信 · Moect 2.x
+### 7.1 微信 · Moect（第三方工具，本项目仅对接）
 
-支持两条路径，共用 `(platform, source_id)` 去重：
+Moect 为 mofan6 的独立开源项目（GPL-3.0，<https://github.com/mofan6/Moect>），不随本仓库分发。本项目支持两条路径，共用 `(platform, source_id)` 去重：
 
 | 路径 | 入口 | 实现 |
 |---|---|---|
@@ -349,7 +364,7 @@ CREATE TABLE report_exports (
 
 **A. MCP 直连**
 
-- `MoectMCPClient`：纯标准库 stdio JSON-RPC 客户端，定位 `MoectMCP.exe` 的顺序：`config.paths.moect_mcp` → 环境变量 `MOECT_MCP_EXE` → 常见安装目录扫描。
+- `MoectMCPClient`：纯标准库 stdio JSON-RPC 客户端。`find_mcp_exe()` / `moect_detection()` 定位 `MoectMCP.exe` 的顺序：`config.paths.moect_mcp`（支持填安装目录）→ 环境变量 `MOECT_MCP_EXE` → `PATH` → Windows 卸载注册表（`DisplayName`/`Publisher` 含 Moect）→ `Program Files` / `%LOCALAPPDATA%` / `%LOCALAPPDATA%\Programs` / 各盘符 `Program Files`、`Apps`、`Program` 下的 `Moect` → 数据目录 `%LOCALAPPDATA%\Moect`；导出目录读取 Moect 自身 `config.json` 的 `export_dir`，回退 `文档\Moect\exports`。
 - 调用工具：`history_status`（快照来源/版本/完整性）、`list_conversations`（会话列表）、`read_messages`（分页，每页最多 50 条，时间倒序）、`search_history` / `analyze_history`、`refresh_history`（请求 Moect 刷新快照）。
 - `MoectSyncEngine`：按会话分页从新到旧回溯；遇到本地已存在的 `message_id` 立即停止（增量）；会话最后一条时间不晚于本地时整会话跳过；默认 4 线程并发（每个线程独立 MCP 进程），写入数据库时串行加锁并合并提交；窗口切片（`_sync_session_windows`）避免单会话过大。
 - 不下载任何媒体，只读取文本与元数据。
@@ -369,9 +384,11 @@ CREATE TABLE report_exports (
 - 原始消息完整保留到 `raw_data`（去掉体积最大的 `avatar_url`，补充 `isSend`、`senderDisplayName` 兼容字段）。
 - 写入 `import_history`，重复导入自动跳过。
 
-### 7.2 QQ · QCE v6.4.4（NapCat 模式）
+### 7.2 QQ · QQ Chat Exporter（QCE，第三方工具，本项目仅对接）
 
-- **启动**：`parsers/qce_client.py` 的 `launch_qce()` 可结束正在运行的桌面 QQ 并以注入模式重启（自动加载 NapCat + QCE 插件），或由用户在 QCE 控制台手动操作。
+QCE 为 shuakami 的独立开源项目（GPL-3.0，基于 NapCatQQ，<https://github.com/shuakami/qq-chat-exporter>），验证版本 v6.4.4（Windows Framework 模式），不随本仓库分发。
+
+- **定位与启动**：`resolve_qce_dir_info()` / `qce_detection()` 按「显式配置 → 环境变量 `QCE_HOME`/`QCE_DIR` → 注册表卸载项 → 配置目录上级 `QCE*` → 常见位置扫描（Program Files、`%LOCALAPPDATA%`、文档/桌面/下载、应用目录上层相邻目录、盘符根目录名称含 qce/chat-exporter/napcat 且含启动器的目录）」定位安装目录；`parsers/qce_client.py` 的 `launch_qce()` 可结束正在运行的桌面 QQ 并以注入模式重启（自动加载 NapCat + QCE 插件），或由用户在 QCE 控制台手动操作。
 - **鉴权**：读取 `%USERPROFILE%\.qq-chat-exporter\security.json` 中的 `accessToken`（可用 `QCE_CONFIG_DIR` 重定向，或配置 `paths.qce_token`）；服务端口默认 `40653`（`paths.qce_port` / `QCE_SERVER_PORT`）。本机请求设置 `trust_env=False` 绕过系统代理。
 - **本地优先策略**：
   - `QCEClient`：QCE HTTP API（好友/群分页、会话列表）。
@@ -386,7 +403,14 @@ CREATE TABLE report_exports (
 - **手动导出导入**：`/api/import/qq` 接收 QQ 导出文件夹；兼容 QCE 分块导出（`manifest + chunks`）与 `CleanMessage` 格式。
 - **QQ 群数据修复工具（`processors/qq_group_repair.py`）**：一次性/幂等脚本，用于修复历史群归属错乱：扫描导出文件 → 按群号归并规范群会话 → 重建 `qq_member_names` → 事务原子替换群消息 → 清理孤儿群 `users` 行（不误删私聊联系人）。
 
-### 7.3 进度与历史
+### 7.3 第三方集成检测与引导（`processors/integrations.py`）
+
+- 统一维护 Moect / QCE 的元数据（作者、仓库、下载与文档地址、许可、适配版本、对接说明、使用步骤）与状态汇总：`integration_status()` 返回两者的「配置路径 / 自动检测路径 / 来源（configured / detected / missing）/ 是否安装 / Token 状态 / 问题列表」。
+- `detect_and_apply(platforms, apply, overwrite)`：重新扫描并可选写入 `config.json`（默认只填补空值或修正失效路径，不覆盖有效配置）。
+- `test_integration(platform)`：Moect 启动一次 `MoectMCP.exe` 调 `history_status`；QCE 探测本机 HTTP 服务、NapCat 在线与 Token 状态，返回成功信息或修复提示。
+- 对应接口：`GET /api/integrations/status`、`POST /api/integrations/detect`、`POST /api/integrations/test`；导入页顶部「第三方导出工具集成」卡片与配置页「数据与集成路径」自动检测按钮均调用这些接口。
+
+### 7.4 进度与历史
 
 - 导入/同步任务在内存 `progress` 字典登记任务，前端轮询 `GET /api/import/progress/<task_id>`。
 - 每次导入/同步写入 `import_history`，页面展示最近批次与耗时。
@@ -399,6 +423,7 @@ CREATE TABLE report_exports (
 |---|---|
 | `moect_sync.py` | 微信 Moect 直连同步引擎（见 §7.1） |
 | `qce_sync.py` | QQ QCE 本地同步引擎（见 §7.2） |
+| `integrations.py` | 第三方导出工具（Moect / QCE）集成：元数据、安装位置自动检测与写回配置、状态汇总、连通性测试（见 §7.3） |
 | `qq_group_repair.py` | QQ 群归属修复、规范群重建、`qq_member_names` 维护 |
 | `avatar_service.py` | 头像统一服务：微信本地头像 blob/URL 解析、QQ 头像 URL（`qlogo.cn`）、`users.avatar_url` 规范化、本地磁盘缓存（`data/avatar_cache/`、`data/qq_member_avatars/`）、报告头像令牌替换（`normalize_report_avatars`）、群成员头像令牌登记（`group_member_avatar_token` / `get_group_member_avatar`）、启动预热 |
 | `name_resolver.py` | QQ 备注名解析：数字分割、姓氏匹配、分词、候选打分、手动纠错与反馈学习 |
@@ -548,12 +573,12 @@ flowchart LR
 | 路由 | 模板 | 说明 |
 |---|---|---|
 | `/` | `index.html` | 仪表板：基础统计、平台/类型分布、时段趋势、排行榜、年度概览 |
-| `/import` | `import.html` | 数据同步与导入：Moect 直连 / QCE 直连 / 本地导出目录导入 / 导入历史 |
+| `/import` | `import.html` | 数据同步与导入：第三方导出工具集成卡片（自动检测/测试连接/下载引导）/ Moect 直连 / QCE 直连 / 本地导出目录导入 / 导入历史 |
 | `/report-center` | `report_center.html` | 报告中心：生成个人/双人/群聊报告（群聊可多选合并）、历史报告列表 |
 | `/report-view/<report_id>` | `report_view.html` | 独立报告查看页（不继承后台侧栏，支持深浅色切换、打印/PDF、导出图片） |
 | `/analytics` | `analytics.html` | 统计分析（时段、关键词、类型分布等图表） |
 | `/annual` | `annual.html` | 年度报告（按年筛选 `?year=`） |
-| `/config` | `config.html` | 用户实名配置、AI 配置、QQ 备注解析、路径配置、危险操作 |
+| `/config` | `config.html` | 用户实名配置、AI 配置、QQ 备注解析、路径配置（含 Moect/QCE 自动检测与状态提示）、危险操作 |
 | `/export` | `export.html` | 按联系人/群导出 JSON（含可选远程 AI 上传） |
 | `/database` | `database.html` | 数据库表浏览与行编辑 |
 | `/logs` | `logs.html` | 运行日志与报告日志查看/下载 |
@@ -568,6 +593,9 @@ flowchart LR
 | GET | `/api/test` | 连通性测试 |
 | GET | `/api/refresh` | 刷新基础缓存 |
 | POST | `/api/config/paths` | 保存路径配置（写入 `config.json`） |
+| GET | `/api/integrations/status` | 第三方工具（Moect / QCE）安装与配置状态、检测路径、问题提示、元数据 |
+| POST | `/api/integrations/detect` | 重新自动检测安装位置；`{"platform": "moect|qce", "apply": true}` 可选写回配置 |
+| POST | `/api/integrations/test` | 测试与 Moect MCP / QCE 服务的连接（`{"platform": "moect|qce"}`） |
 | GET/POST | `/api/ai/config` | 读取/保存 AI 配置（模型、Base URL、API Key；Key 仅返回是否已配置） |
 | POST | `/api/parse/qq-remark` | 解析 QQ 备注名 |
 | GET/POST/PUT | `/api/reports` 相关 | 见下 |
@@ -660,7 +688,7 @@ flowchart LR
 | 文件 | 职责 |
 |---|---|
 | `static/js/main.js` | 占位入口（兼容旧引用） |
-| `static/js/app.js` | 全站基础框架：API 封装、Toast、侧栏与主题切换；按 `body[data-page]` 初始化各页面：仪表板图表、导入/同步面板（Moect、QCE、本地导入）、配置管理（用户实名表、路径、AI、清空数据库）、JSON 导出、数据库管理、日志、统计分析 |
+| `static/js/app.js` | 全站基础框架：API 封装、Toast、侧栏与主题切换；按 `body[data-page]` 初始化各页面：仪表板图表、导入/同步面板（第三方导出工具集成卡片、Moect、QCE、本地导入）、配置管理（用户实名表、路径自动检测提示、AI、清空数据库）、JSON 导出、数据库管理、日志、统计分析 |
 | `static/js/report_center.js` | 报告中心与报告查看页：报告类型切换、群聊多选（搜索、已选 chips、移除、清空、跨平台校验、最多 20 个）、日期/排行榜上限/AI 开关、任务进度轮询、历史报告列表与合并徽章；报告查看页：加载 `/api/reports/<id>` → 渲染顶部 Hero、口径总说明条、核心数据、图表（Chart.js）、排行榜、月度话事人、热力图、高光时刻、词云（点击打开原句弹窗）、合并群聊构成、潜水团、AI 点评等 |
 | `static/js/report_export.js` | 导出图片中心（`window.ReportExporter`）：11 套主题（9 浅色 + 2 深色）、九图卡片绘制、比例 1:1 / 3:4、JPG/PNG、隐私模式（真实群昵称+头像 / 首字色块 / 完全脱敏）、自定义文案、区块/长图导出（html2canvas）、批量并发绘制（`EXPORT_CONCURRENCY = 8`）、导出弹窗（主题、设置、实时预览、保存到本地文件夹）；个人/双人走 `/api/personal/report/export-images`，群聊走 `report_group_export.js` 的 5 张长图流程 |
 | `static/js/report_export_ext.js` | 扩展卡片与双人专属卡片：全维度套图目录（覆盖全部榜单、趋势、词云、句长明细）、扩展卡绘制器（双栏 Top N、平台/收发/周趋势、词云 Top10 等）、双人报告九图与明细表 |
@@ -719,7 +747,7 @@ flowchart LR
 | `paths.qq_data` | `''` | QQ 导出目录（备用） |
 | `paths.moect_mcp` | `''` | `MoectMCP.exe` 路径 |
 | `paths.moect_export` | `''` | Moect 导出批次扫描目录 |
-| `paths.qce_dir` | `''` | QCE v6.4.4 安装目录 |
+| `paths.qce_dir` | `''` | QCE 安装目录（留空自动检测） |
 | `paths.qce_port` | `40653` | QCE HTTP 服务端口 |
 | `paths.qce_token` | `''` | QCE accessToken（留空自动读 `security.json`） |
 
@@ -799,7 +827,7 @@ AI 配置保存在 `ai_config.json`（`api_key` / `model` / `base_url`），同�
 
 | 场景 | 说明 |
 |---|---|
-| 数据来源 | 微信依赖 Moect 2.x 导出或 MCP 快照；QQ 依赖 QCE v6.4.4（NapCat 模式）或手动导出 JSON |
+| 数据来源 | 微信依赖第三方工具 Moect 2.x（导出目录或 MCP 快照）；QQ 依赖第三方工具 QQ Chat Exporter（QCE）v6.4.x（NapCat 模式）或手动导出 JSON |
 | 跨平台合并 | 仅支持同平台群聊合并，微信群与 QQ 群不能合并计算 |
 | 成员数 | 微信群成员数来自 Moect 成员快照；无快照时按发言人数估算（`member_count_estimated=true`）并标注口径 |
 | 潜水名单 | 基于当前成员快照与期内发言的差集，期内入群/退群会有少量误差 |

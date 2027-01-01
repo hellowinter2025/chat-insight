@@ -59,16 +59,24 @@
         </article>
 
         <article class="panel-card">
-            <div class="panel-header"><h2><span class="panel-title-icon sky"><i class="bi bi-folder2"></i></span>数据与集成路径</h2></div>
+            <div class="panel-header align-items-start">
+                <div>
+                    <h2><span class="panel-title-icon sky"><i class="bi bi-folder2"></i></span>数据与集成路径</h2>
+                    <div class="text-muted small mt-1">微信依赖第三方工具 Moect、QQ 依赖 QQ Chat Exporter（QCE）；未填写时可先自动检测</div>
+                </div>
+                <button class="btn btn-sm btn-outline-primary" data-action="integration-detect" data-target="config"><i class="bi bi-magic me-1"></i>自动检测安装位置</button>
+            </div>
             <label class="form-label" for="wechat-path">微信 / Moect 默认导出路径</label>
             <input class="form-control form-control-sm mb-2" id="wechat-path" value="{{ app_config.paths.wechat_data }}">
             <label class="form-label" for="moect-export-path">Moect 导出批次扫描目录</label>
             <input class="form-control form-control-sm mb-2" id="moect-export-path" value="{{ app_config.paths.moect_export }}">
             <label class="form-label" for="moect-mcp-path">MoectMCP.exe 路径</label>
             <input class="form-control form-control-sm mb-2" id="moect-mcp-path" value="{{ app_config.paths.moect_mcp }}">
+            <div class="form-text small mb-2" id="moect-config-hint">正在检测 Moect 安装位置…</div>
             <hr class="my-3" style="border-color:var(--border)">
-            <label class="form-label" for="qce-dir-path">QCE v6.4.4 安装目录</label>
+            <label class="form-label" for="qce-dir-path">QCE 安装目录（含 napimain.exe / launcher-user.bat）</label>
             <input class="form-control form-control-sm mb-2" id="qce-dir-path" value="{{ app_config.paths.qce_dir }}">
+            <div class="form-text small mb-2" id="qce-config-hint">正在检测 QCE 安装位置…</div>
             <div class="row g-2 mb-2">
                 <div class="col-5">
                     <label class="form-label" for="qce-port-input">QCE 端口</label>
@@ -82,6 +90,11 @@
             <label class="form-label" for="qq-path">QQ 本地导出文件夹（备用导入）</label>
             <input class="form-control form-control-sm mb-3" id="qq-path" value="{{ app_config.paths.qq_data }}">
             <button class="btn btn-success w-100" data-action="save-paths"><i class="bi bi-check2 me-1"></i>保存全部路径配置</button>
+            <div class="small text-muted mt-3">
+                第三方工具均不随本项目分发：
+                <a href="https://github.com/mofan6/Moect" target="_blank" rel="noopener">Moect（微信）</a> ·
+                <a href="https://github.com/shuakami/qq-chat-exporter" target="_blank" rel="noopener">QQ Chat Exporter（QQ）</a>
+            </div>
         </article>
 
         <article class="panel-card danger-zone">

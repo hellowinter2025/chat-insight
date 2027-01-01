@@ -18,6 +18,7 @@ from parsers.moect_mcp import MoectMCPClient, MoectMCPError, probe_status
 from processors.moect_sync import MoectSyncEngine, list_export_candidates
 from parsers.qce_client import QCEClient, QCEError, probe_qce_status, launch_qce
 from processors.qce_sync import QCESyncEngine
+from processors.integrations import integration_status, detect_and_apply, test_integration
 from parsers.qq_remark_parser import QQRemarkParser
 from analyzers.statistics_analyzer import ChatStatisticsAnalyzer
 from analyzers.ai_analyzer import NVIDIAAnalyzer, AIConfigManager
@@ -230,6 +231,36 @@ def api_save_paths():
     if changed:
         config.save_config()
     return jsonify({'status': 'success', 'message': '路径配置已保存', 'paths': app_config_payload()['paths']})
+
+
+# ------------------------------------------------------------------ 第三方导出工具集成（Moect / QCE）
+@app.route('/api/integrations/status')
+def api_integrations_status():
+    """返回 Moect 与 QCE 的第三方元数据、安装/配置状态与问题提示。"""
+    return jsonify(integration_status())
+
+
+@app.route('/api/integrations/detect', methods=['POST'])
+def api_integrations_detect():
+    """重新扫描 Moect / QCE 安装位置；默认把检测结果填入当前为空的配置项或修正失效路径。"""
+    data = request.get_json(silent=True) or {}
+    platforms = data.get('platforms')
+    if not platforms:
+        single = data.get('platform')
+        platforms = [single] if single else None
+    apply = bool(data.get('apply', True))
+    overwrite = bool(data.get('overwrite', False))
+    result = detect_and_apply(platforms=platforms, apply=apply, overwrite=overwrite)
+    result['paths'] = app_config_payload()['paths']
+    return jsonify(result)
+
+
+@app.route('/api/integrations/test', methods=['POST'])
+def api_integrations_test():
+    """测试与 Moect MCP / QCE 本机服务的连通性。"""
+    data = request.get_json(silent=True) or {}
+    result = test_integration(data.get('platform') or '')
+    return jsonify(result)
 
 
 @app.route('/api/ai/config', methods=['GET'])

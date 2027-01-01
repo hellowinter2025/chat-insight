@@ -2,7 +2,7 @@
 {% set active_page = 'import' %}
 {% block title %}数据同步与导入 - Chat Insight{% endblock %}
 {% block page_title %}数据同步与导入{% endblock %}
-{% block page_subtitle %}微信通过 Moect、QQ 通过 QCE 本地直连同步（QQ 只读本机缓存、不拉云端漫游），免手动导出{% endblock %}
+{% block page_subtitle %}配合第三方开源工具完成本机导入：微信 = Moect，QQ = QQ Chat Exporter（QCE）；支持直连同步与导出目录导入{% endblock %}
 {% block content %}
 <ul class="nav nav-pills mb-4" role="tablist">
     <li class="nav-item" role="presentation">
@@ -16,6 +16,21 @@
         </button>
     </li>
 </ul>
+
+<section class="panel-card mb-4" id="integration-panel">
+    <div class="panel-header align-items-start">
+        <div>
+            <h2><span class="panel-title-icon violet"><i class="bi bi-puzzle"></i></span>第三方导出工具集成</h2>
+            <div class="text-muted small mt-1">Chat Insight 不含聊天记录读取 / 导出实现，需配合两个独立开源工具：微信使用 <strong>Moect</strong>，QQ 使用 <strong>QQ Chat Exporter（QCE）</strong>。下方自动检测本机安装位置，可一键填入配置并测试连通性。</div>
+        </div>
+        <div class="toolbar-row">
+            <button class="btn btn-sm btn-outline-primary" data-action="integration-detect"><i class="bi bi-magic me-1"></i>自动检测并填入配置</button>
+        </div>
+    </div>
+    <div id="integration-status" class="integration-grid">
+        <div class="text-muted small py-2"><span class="spinner-border spinner-border-sm me-2"></span>正在检测 Moect 与 QCE 安装位置…</div>
+    </div>
+</section>
 
 <div class="tab-content">
     <!-- ==================== 微信 Moect ==================== -->
@@ -81,8 +96,8 @@
             <div class="d-flex align-items-center gap-3">
                 <div class="brand-icon" style="background:linear-gradient(135deg,#0ea5e9,#2563eb);width:48px;height:48px;font-size:25px;border-radius:14px"><i class="bi bi-tencent-qq"></i></div>
                 <div>
-                    <h2 class="h5 fw-bold mb-1">QCE v6.4.4 本地直连 QQ</h2>
-                    <div class="text-muted small">基于 NapCat Framework 模式，仅查询本机 QQ 已缓存消息（不拉云端漫游）；不下载图片/语音/视频，仅保留头像链接</div>
+                    <h2 class="h5 fw-bold mb-1">QQ Chat Exporter（QCE）本地直连 QQ</h2>
+                    <div class="text-muted small">第三方开源工具（适配 v6.4.x，基于 NapCat Framework 模式），仅查询本机 QQ 已缓存消息（不拉云端漫游）；不下载图片/语音/视频，仅保留头像链接</div>
                 </div>
             </div>
             <div class="toolbar-row">

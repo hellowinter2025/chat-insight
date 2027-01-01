@@ -20,10 +20,268 @@ from core.config import config
 DEFAULT_PORT = 40653
 DEFAULT_BRIDGE_PORT = 40654
 DEFAULT_QCE_DIR = ""
+QCE_LAUNCHER_NAMES = ('napimain.exe', 'launcher-user.bat', 'napiLoader.bat')
+_QCE_AUTO_CACHE: Dict[str, Any] = {'ts': 0.0, 'dirs': []}
 
 
 class QCEError(RuntimeError):
     pass
+
+
+def is_qce_install_dir(path: Any) -> bool:
+    """目录是否包含 QCE 可识别文件（napimain.exe / launcher-user.bat / napiLoader.bat）。"""
+    try:
+        root = Path(str(path))
+        return root.is_dir() and any((root / name).is_file() for name in QCE_LAUNCHER_NAMES)
+    except OSError:
+        return False
+
+
+def _qce_registry_dirs() -> List[Path]:
+    """从 Windows 卸载信息查找 QQ Chat Exporter 安装目录（支持安装版）。"""
+    if os.name != 'nt':
+        return []
+    try:
+        import winreg
+    except ImportError:
+        return []
+    found: List[Path] = []
+    keys = (
+        (winreg.HKEY_LOCAL_MACHINE, r'SOFTWARE\Microsoft\Windows\CurrentVersion\Uninstall'),
+        (winreg.HKEY_LOCAL_MACHINE, r'SOFTWARE\WOW6432Node\Microsoft\Windows\CurrentVersion\Uninstall'),
+        (winreg.HKEY_CURRENT_USER, r'SOFTWARE\Microsoft\Windows\CurrentVersion\Uninstall'),
+    )
+    for hive, base in keys:
+        try:
+            with winreg.OpenKey(hive, base) as root:
+                count = winreg.QueryInfoKey(root)[0]
+                for idx in range(count):
+                    try:
+                        sub_name = winreg.EnumKey(root, idx)
+                        with winreg.OpenKey(root, sub_name) as sub:
+                            def _q(name: str) -> str:
+                                try:
+                                    return str(winreg.QueryValueEx(sub, name)[0])
+                                except OSError:
+                                    return ''
+                            label = f"{_q('DisplayName')} {_q('Publisher')}".lower()
+                            if not re.search(r'chat\s*exporter|qqchat|qq-chat|napcat|\bqce\b', label):
+                                continue
+                            if 'moect' in label:
+                                continue
+                            for field in ('InstallLocation', 'DisplayIcon', 'UninstallString'):
+                                raw = _q(field).strip()
+                                if not raw:
+                                    continue
+                                if field == 'DisplayIcon':
+                                    raw = raw.split(',')[0].strip()
+                                raw = raw.strip('"')
+                                path = Path(raw)
+                                if path.suffix.lower() == '.exe' or path.is_file():
+                                    path = path.parent
+                                if path.is_dir():
+                                    found.append(path)
+                    except OSError:
+                        continue
+        except OSError:
+            continue
+    return found
+
+
+def _scan_qce_auto_dirs(force: bool = False) -> List[Path]:
+    """常见位置自动扫描 QCE 安装目录（结果缓存 60 秒）。"""
+    now = time.time()
+    if not force and now - float(_QCE_AUTO_CACHE.get('ts') or 0) < 60:
+        return list(_QCE_AUTO_CACHE.get('dirs') or [])
+
+    dirs: List[Path] = []
+
+    def add(value: Any, require_marker: bool = True) -> None:
+        try:
+            path = Path(str(value).strip().strip('"'))
+            if path.suffix.lower() == '.exe' or path.is_file():
+                path = path.parent
+            if not path.is_dir():
+                return
+            if require_marker and not is_qce_install_dir(path):
+                return
+            key = str(path.resolve()).lower()
+            if all(str(d.resolve()).lower() != key for d in dirs):
+                dirs.append(path)
+        except OSError:
+            pass
+
+    for var in ('QCE_HOME', 'QCE_DIR'):
+        if os.environ.get(var):
+            add(os.environ[var])
+    for folder in _qce_registry_dirs():
+        add(folder, require_marker=False)
+
+    home = Path.home()
+    roots: List[Path] = []
+    for value in (
+        os.environ.get('ProgramFiles'), os.environ.get('ProgramFiles(x86)'),
+        os.environ.get('LOCALAPPDATA'),
+    ):
+        if value:
+            roots.append(Path(value))
+            roots.append(Path(value) / 'Programs')
+    roots.extend([home, home / 'Documents', home / 'Desktop', home / 'Downloads'])
+
+    keywords = ('qce', 'chat-exporter', 'chatexporter', 'qq-chat', 'napcat')
+    for base in roots:
+        try:
+            if not base.is_dir():
+                continue
+            children = list(base.iterdir())
+        except OSError:
+            continue
+        for child in children[:400]:
+            try:
+                if not child.is_dir():
+                    continue
+            except OSError:
+                continue
+            name = child.name.lower()
+            if any(k in name for k in keywords):
+                add(child)
+                if not any(str(d).lower().startswith(str(child).lower()) for d in dirs):
+                    try:
+                        for sub in list(child.iterdir())[:80]:
+                            if sub.is_dir():
+                                add(sub)
+                    except OSError:
+                        pass
+            elif is_qce_install_dir(child):
+                add(child)
+
+    # 应用目录的上层目录（用户常把 QCE 解压到项目旁边）
+    ancestor_roots = []
+    try:
+        candidates_here = [Path.cwd().resolve(), Path(__file__).resolve().parent.parent]
+    except OSError:
+        candidates_here = []
+    for start in candidates_here:
+        cur = start
+        for _ in range(3):
+            parent = cur.parent
+            if parent == cur:
+                break
+            if parent not in ancestor_roots:
+                ancestor_roots.append(parent)
+            cur = parent
+    for base in ancestor_roots:
+        try:
+            if not base.is_dir():
+                continue
+            children = list(base.iterdir())
+        except OSError:
+            continue
+        for child in children[:300]:
+            try:
+                if not child.is_dir():
+                    continue
+            except OSError:
+                continue
+            if any(k in child.name.lower() for k in keywords) or is_qce_install_dir(child):
+                add(child)
+                try:
+                    for sub in list(child.iterdir())[:80]:
+                        if sub.is_dir():
+                            add(sub)
+                except OSError:
+                    pass
+
+    for drive in 'CDEFGH':
+        root = Path(f'{drive}:/')
+        try:
+            if not root.is_dir():
+                continue
+            for child in list(root.iterdir())[:80]:
+                if is_qce_install_dir(child):
+                    add(child)
+                elif child.is_dir() and any(k in child.name.lower() for k in keywords):
+                    try:
+                        for sub in list(child.iterdir())[:80]:
+                            if sub.is_dir():
+                                add(sub)
+                    except OSError:
+                        pass
+        except OSError:
+            continue
+
+    _QCE_AUTO_CACHE['ts'] = now
+    _QCE_AUTO_CACHE['dirs'] = dirs
+    return list(dirs)
+
+
+def resolve_qce_dir_info(configured: Optional[str] = None) -> Dict[str, Any]:
+    """定位 QCE 安装目录并返回来源（configured / config / env / registry / detected / missing）。"""
+    cfg_dir = (config.get('paths.qce_dir', '') or '').strip()
+    explicit: List[tuple] = []
+    if configured:
+        explicit.append((configured, 'configured'))
+    if cfg_dir:
+        explicit.append((cfg_dir, 'config'))
+    for var in ('QCE_HOME', 'QCE_DIR'):
+        value = (os.environ.get(var) or '').strip()
+        if value:
+            explicit.append((value, 'env'))
+    for folder in _qce_registry_dirs():
+        explicit.append((str(folder), 'registry'))
+
+    for value, source in explicit:
+        try:
+            path = Path(value)
+        except (TypeError, ValueError):
+            continue
+        if path.is_dir():
+            if source in ('env', 'registry') and not is_qce_install_dir(path):
+                continue
+            return {'dir': str(path), 'source': source}
+
+    # 在配置目录的上级目录搜索 QCE-* 安装目录
+    for base_dir in (configured, cfg_dir):
+        if not base_dir:
+            continue
+        try:
+            parent = Path(base_dir).resolve().parent
+        except OSError:
+            continue
+        if parent.is_dir():
+            try:
+                for folder in sorted(parent.glob('QCE*'), reverse=True):
+                    if is_qce_install_dir(folder):
+                        return {'dir': str(folder), 'source': 'detected'}
+            except OSError:
+                pass
+
+    for folder in _scan_qce_auto_dirs():
+        return {'dir': str(folder), 'source': 'detected'}
+
+    return {'dir': str(configured or cfg_dir or DEFAULT_QCE_DIR), 'source': 'missing'}
+
+
+def resolve_qce_dir(configured: Optional[str] = None) -> str:
+    return resolve_qce_dir_info(configured)['dir']
+
+
+def qce_detection(configured: Optional[str] = None) -> Dict[str, Any]:
+    """返回 QCE 定位结果与诊断信息（不发起网络请求）。"""
+    info = resolve_qce_dir_info(configured)
+    auto_dirs = _scan_qce_auto_dirs()
+    return {
+        'configured': (configured if configured is not None else config.get('paths.qce_dir', '')) or '',
+        'dir': info['dir'],
+        'source': info['source'],
+        'auto_dir': str(auto_dirs[0]) if auto_dirs else '',
+        'candidates': [str(d) for d in auto_dirs][:8],
+        'launcher_exists': is_qce_install_dir(info['dir']),
+        'security_file': str(security_file_path()),
+        'token_found': bool(read_access_token()),
+        'port': qce_port(),
+        'bridge_port': DEFAULT_BRIDGE_PORT,
+    }
 
 
 def security_file_path() -> Path:
@@ -44,21 +302,6 @@ def read_access_token(configured_token: Optional[str] = None) -> str:
         except Exception:
             pass
     return ''
-
-
-def resolve_qce_dir(configured: Optional[str] = None) -> str:
-    for candidate in (configured, config.get('paths.qce_dir', ''), DEFAULT_QCE_DIR):
-        if candidate and Path(candidate).is_dir():
-            return str(Path(candidate))
-    # 在配置目录的上级目录搜索 QCE-* 安装目录
-    base_dir = configured or config.get('paths.qce_dir', '')
-    if base_dir:
-        parent = Path(base_dir).resolve().parent
-        if parent.is_dir():
-            for folder in sorted(parent.glob('QCE*'), reverse=True):
-                if (folder / 'napimain.exe').is_file() or (folder / 'launcher-user.bat').is_file() or (folder / 'napiLoader.bat').is_file():
-                    return str(folder)
-    return str(configured or config.get('paths.qce_dir') or DEFAULT_QCE_DIR)
 
 
 def qce_port() -> int:
@@ -463,7 +706,8 @@ class QCEBridgeClient:
 def probe_qce_status() -> Dict[str, Any]:
     """汇总 QCE 运行状态（供前端展示连接状态与一键入口）。"""
     port = qce_port()
-    qce_dir = resolve_qce_dir()
+    detected = qce_detection()
+    qce_dir = detected['dir']
     client = QCEClient(port=port)
     token = client.token
     bridge_ep = find_bridge_endpoint(qce_dir=qce_dir, timeout=0.5)
@@ -475,11 +719,11 @@ def probe_qce_status() -> Dict[str, Any]:
         'port': port,
         'base_url': client.base_url,
         'qce_dir': qce_dir,
-        'launcher_exists': bool(
-            (Path(qce_dir) / 'napimain.exe').is_file()
-            or (Path(qce_dir) / 'launcher-user.bat').is_file()
-            or (Path(qce_dir) / 'napiLoader.bat').is_file()
-        ),
+        'configured_dir': detected.get('configured') or '',
+        'detected_dir': detected.get('auto_dir') or '',
+        'dir_source': detected.get('source'),
+        'candidates': detected.get('candidates') or [],
+        'launcher_exists': bool(detected.get('launcher_exists')),
         'token_found': bool(token),
         'web_url': f"http://127.0.0.1:{port}/qce/auth?token={token}" if token else f"http://127.0.0.1:{port}/qce",
         'web_url_plain': f"http://127.0.0.1:{port}/qce",
@@ -510,7 +754,15 @@ def launch_qce(qce_dir: Optional[str] = None, kill_qq: bool = False) -> Dict[str
     qce_dir = resolve_qce_dir(qce_dir)
     root = Path(qce_dir)
     if not root.is_dir():
-        raise QCEError(f"QCE 目录不存在：{qce_dir}")
+        raise QCEError(
+            "未找到 QCE 安装目录。请先安装 QQ Chat Exporter（https://github.com/shuakami/qq-chat-exporter/releases），"
+            "然后在「数据同步与导入 → 第三方导出工具集成」中点击自动检测，或在配置页手动填写 QCE 安装目录。"
+        )
+    if not is_qce_install_dir(root):
+        raise QCEError(
+            f"目录 {qce_dir} 中未找到 QCE 启动器（napimain.exe / launcher-user.bat / napiLoader.bat）。"
+            "请确认填写的是 QCE 解压后的根目录，或点击自动检测重新定位。"
+        )
 
     qq_path = find_qq_exe(qce_dir)
     napimain = root / 'napimain.exe'

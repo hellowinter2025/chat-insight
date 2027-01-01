@@ -11,6 +11,7 @@
         users: [],
         moectConversations: [],
         moectSelected: new Set(),
+        integrations: null,
         qceSessions: [],
         qceSelected: new Set(),
         qceLaunchPolling: false,
@@ -457,6 +458,142 @@
         }
     }
 
+    // ------------------------------------------------------------ 第三方导出工具集成（Moect / QCE）
+    function renderIntegrationCard(p) {
+        const ready = Boolean(p.installed);
+        const rows = [];
+        if (p.id === 'qce') {
+            rows.push(['当前使用目录', p.active_path || '未配置', true]);
+            if (p.detected && p.detected !== p.active_path) rows.push(['自动检测到', p.detected, true]);
+            rows.push(['Token / 端口', `${p.token_found ? 'Token 已就绪' : 'Token 待生成'} · 服务 ${p.port} · 本地桥接 ${p.bridge_port}`, false]);
+        } else {
+            rows.push(['MoectMCP.exe', p.active_path || '未配置', true]);
+            if (p.detected && p.detected !== p.active_path) rows.push(['自动检测到', p.detected, true]);
+            rows.push(['快照数据目录', p.data_dir || '未找到（请先在 Moect 中连接微信）', true]);
+            rows.push(['导出批次目录', p.export_dir || '未设置（不影响直连）', true]);
+        }
+        const issues = (p.issues || []).map(msg => `<div class="ic-issue"><i class="bi bi-info-circle me-1"></i>${escapeHtml(msg)}</div>`).join('');
+        const badge = ready
+            ? '<span class="badge badge-soft-success">已检测到</span>'
+            : '<span class="badge badge-soft-danger">未找到</span>';
+        const icon = p.id === 'qce' ? 'bi-tencent-qq' : 'bi-wechat';
+        return `
+        <article class="integration-card ${ready ? 'is-ready' : 'is-missing'}">
+            <div class="ic-head">
+                <div class="ic-brand">
+                    <span class="ic-icon ${p.id}"><i class="bi ${icon}"></i></span>
+                    <div>
+                        <div class="ic-name">${escapeHtml(p.name)} ${badge}</div>
+                        <div class="ic-sub">用于 ${escapeHtml(p.platform_label)} · 第三方开源工具 · 作者 ${escapeHtml(p.author)}</div>
+                    </div>
+                </div>
+                <div class="ic-links">
+                    <a href="${escapeAttr(p.repo)}" target="_blank" rel="noopener"><i class="bi bi-github me-1"></i>项目主页</a>
+                    <a href="${escapeAttr(p.releases)}" target="_blank" rel="noopener"><i class="bi bi-box-arrow-up-right me-1"></i>下载</a>
+                    <a href="${escapeAttr(p.docs)}" target="_blank" rel="noopener"><i class="bi bi-book me-1"></i>集成说明</a>
+                </div>
+            </div>
+            <p class="ic-desc">${escapeHtml(p.role)}</p>
+            <div class="ic-rows">
+                ${rows.map(([label, value, isPath]) => `
+                    <div class="ic-row">
+                        <span class="ic-row-label">${escapeHtml(label)}</span>
+                        ${isPath ? `<code class="ic-row-val" title="${escapeAttr(value)}">${escapeHtml(value)}</code>` : `<span class="ic-row-val">${escapeHtml(value)}</span>`}
+                    </div>`).join('')}
+            </div>
+            ${issues ? `<div class="ic-issues">${issues}</div>` : ''}
+            <div class="ic-actions">
+                <button class="btn btn-sm btn-outline-primary" data-action="integration-detect" data-platform="${escapeAttr(p.id)}"><i class="bi bi-magic me-1"></i>自动检测并填入</button>
+                <button class="btn btn-sm btn-outline-secondary" data-action="integration-test" data-platform="${escapeAttr(p.id)}"><i class="bi bi-plug me-1"></i>测试连接</button>
+                <span class="ic-test-result small" id="ic-test-${escapeAttr(p.id)}"></span>
+            </div>
+            <details class="ic-steps">
+                <summary>使用步骤 · 接入方式 · 许可说明</summary>
+                <ol>${(p.steps || []).map(s => `<li>${escapeHtml(s)}</li>`).join('')}</ol>
+                <div class="small text-muted mt-2">${escapeHtml(p.integration || '')}</div>
+                <div class="small text-muted mt-1">适配版本：${escapeHtml(p.tested_with || '')} · 许可：${escapeHtml(p.license || '')}。${escapeHtml(p.hint || '')}</div>
+            </details>
+        </article>`;
+    }
+
+    async function loadIntegrationStatus() {
+        const host = $('#integration-status');
+        const moectHint = $('#moect-config-hint');
+        const qceHint = $('#qce-config-hint');
+        if (!host && !moectHint && !qceHint) return;
+        try {
+            const data = await api('/api/integrations/status');
+            state.integrations = data;
+            const moect = data.platforms?.moect;
+            const qce = data.platforms?.qce;
+            if (host && moect && qce) {
+                host.innerHTML = renderIntegrationCard(moect) + renderIntegrationCard(qce);
+            }
+            if (moectHint && moect) {
+                moectHint.innerHTML = moect.installed
+                    ? `<i class="bi bi-check-circle text-success me-1"></i>${moect.source === 'detected' ? '自动检测到：' : '已配置并检测到：'}<code>${escapeHtml(moect.active_path)}</code>${moect.source === 'detected' ? '（点击上方「自动检测安装位置」或保存后生效）' : ''}`
+                    : `<i class="bi bi-exclamation-circle text-warning me-1"></i>未检测到 MoectMCP.exe，请先安装 <a href="${escapeAttr(moect.releases)}" target="_blank" rel="noopener">Moect</a> 并点击「自动检测安装位置」。`;
+            }
+            if (qceHint && qce) {
+                const tokenText = qce.token_found ? ' · Token 已就绪' : ' · Token 启动 QCE 后生成';
+                qceHint.innerHTML = qce.launcher_exists
+                    ? `<i class="bi bi-check-circle text-success me-1"></i>${qce.source === 'detected' ? '自动检测到：' : '已配置并检测到：'}<code>${escapeHtml(qce.active_path)}</code>${qce.source === 'detected' ? '（点击上方「自动检测安装位置」或保存后生效）' : ''}${tokenText}`
+                    : `<i class="bi bi-exclamation-circle text-warning me-1"></i>未检测到 QCE 安装目录（需包含 napimain.exe / launcher-user.bat），请先安装 <a href="${escapeAttr(qce.releases)}" target="_blank" rel="noopener">QQ Chat Exporter</a> 并点击「自动检测安装位置」。`;
+            }
+        } catch (error) {
+            if (host) host.innerHTML = `<div class="alert alert-danger py-2 small mb-0">集成状态检测失败：${escapeHtml(error.message)}</div>`;
+        }
+    }
+
+    async function runIntegrationDetect(platform) {
+        const payload = { apply: true };
+        if (platform) payload.platform = platform;
+        const result = await api('/api/integrations/detect', {
+            method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(payload)
+        });
+        const applied = result.applied || {};
+        const inputMap = { moect_mcp: '#moect-mcp-path', moect_export: '#moect-export-path', qce_dir: '#qce-dir-path' };
+        let filled = 0;
+        Object.keys(applied).forEach((key) => {
+            const input = inputMap[key] ? $(inputMap[key]) : null;
+            if (input) { input.value = applied[key]; filled += 1; }
+        });
+        if (result.paths && window.APP_CONFIG) {
+            window.APP_CONFIG.paths = Object.assign({}, window.APP_CONFIG.paths || {}, result.paths);
+        }
+        const detected = result.detected || {};
+        const found = Boolean((detected.moect && detected.moect.exe) || (detected.qce && detected.qce.dir));
+        if (Object.keys(applied).length) {
+            toast(`已自动检测并写入配置：${Object.keys(applied).length} 项${filled ? '（表单已同步）' : ''}`);
+        } else if (found) {
+            toast('已检测到安装位置，当前配置有效无需改动', 'info');
+        } else {
+            toast('未检测到 Moect / QCE 安装，请先安装对应工具或在配置页手动填写路径', 'warning');
+        }
+        await loadIntegrationStatus();
+        if ($('#moect-status')) loadMoectStatus();
+        if ($('#qce-status')) loadQCEStatus();
+    }
+
+    async function runIntegrationTest(platform) {
+        const out = $(`#ic-test-${platform}`);
+        if (out) { out.className = 'ic-test-result small text-muted'; out.textContent = '测试中…'; }
+        try {
+            const res = await api('/api/integrations/test', {
+                method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ platform })
+            });
+            const text = res.message + (res.hint ? ` ${res.hint}` : '');
+            if (out) {
+                out.className = `ic-test-result small ${res.ok ? 'text-success' : 'text-danger'}`;
+                out.textContent = text;
+            }
+            toast(res.message, res.ok ? 'success' : 'warning', res.ok ? 3500 : 6000);
+        } catch (error) {
+            if (out) { out.className = 'ic-test-result small text-danger'; out.textContent = error.message; }
+            toast(error.message, 'error');
+        }
+    }
+
     // ------------------------------------------------------------ 微信 Moect 直连
     async function loadMoectStatus() {
         const box = $('#moect-status');
@@ -471,7 +608,14 @@
                 <div class="status-item"><span class="s-label">快照数据来源</span><span class="s-value text-truncate" style="font-size:13px" title="${escapeAttr(snap.source || '-')}">${escapeHtml(snap.source || '-')}</span></div>
                 <div class="status-item"><span class="s-label">快照导入时间</span><span class="s-value" style="font-size:12.5px">${escapeHtml(snap.imported_at || '-')}</span></div>
                 <div class="status-item"><span class="s-label">本地微信数据</span><span class="s-value" style="font-size:13px">${fmt(local.wechat_sessions)} 会话 · ${fmt(local.wechat_messages)} 条</span></div>
-            </div>` + (info.available ? '' : `<div class="alert alert-warning py-2 small mb-0"><i class="bi bi-exclamation-triangle me-1"></i>未能连接 Moect MCP：${escapeHtml(info.error || '请确认 Moect 已安装并启动')}（默认路径：${escapeHtml(window.APP_CONFIG?.paths?.moect_mcp || '')}）</div>`);
+            </div>` + (info.available ? '' : `<div class="alert alert-warning py-2 small mb-0">
+                <div class="d-flex flex-wrap align-items-center gap-2">
+                    <span class="flex-grow-1"><i class="bi bi-exclamation-triangle me-1"></i>未能连接 Moect MCP：${escapeHtml(info.error || '请确认 Moect 已安装并启动')}</span>
+                    <button class="btn btn-sm btn-outline-primary" data-action="integration-detect" data-platform="moect"><i class="bi bi-magic me-1"></i>自动检测安装位置</button>
+                    <a class="btn btn-sm btn-outline-secondary" href="https://github.com/mofan6/Moect/releases" target="_blank" rel="noopener">下载 Moect</a>
+                </div>
+                <div class="text-muted mt-1">当前检测路径：<code>${escapeHtml(info.exe || '未找到 MoectMCP.exe')}</code>${info.detected_exe && info.detected_exe !== info.exe ? ` · 自动检测：<code>${escapeHtml(info.detected_exe)}</code>` : ''} · 详细步骤见上方「第三方导出工具集成」。</div>
+            </div>`);
             box.innerHTML = statusHtml;
 
             if (exportsBox) {
@@ -589,10 +733,19 @@
                 <div class="status-item"><span class="s-label">本地 QQ 数据库</span><span class="s-value" style="font-size:13px">${fmt(local.qq_users)} 会话 · ${fmt(local.qq_messages)} 条</span></div>
             </div>` +
             (info.auth_error ? `<div class="alert alert-warning py-2 px-3 small mb-2"><i class="bi bi-key me-1"></i>${escapeHtml(info.auth_error)}（请稍候或点击“刷新状态”）</div>` : '') +
-            (info.online && !info.bridge_ok ? `<div class="alert alert-warning py-2 px-3 small mb-2"><i class="bi bi-shield-exclamation me-1"></i>本地桥接（端口 40654）尚未就绪，为避免拉取云端漫游暂不能同步，请稍候刷新状态或重启 QCE。</div>` : '') +
-            (!info.running
-                ? `<div class="alert alert-info py-2 px-3 small mb-0"><i class="bi bi-info-circle me-1"></i>QCE 尚未启动。点击右上角 <strong>“启动 QCE（接管 QQ）”</strong> 即可自动重启 QQ 并加载插件，首次启动后 QQ 若要求扫码/手机确认请完成一次登录。安装目录：<code>${escapeHtml(info.qce_dir)}</code></div>`
-                : (!info.qq_path ? `<div class="alert alert-warning py-2 px-3 small mb-0">未自动定位到 QQ.exe（当前检测到：${escapeHtml(info.qq_path || '无')}）</div>` : ''));
+            (info.online && !info.bridge_ok ? `<div class="alert alert-warning py-2 px-3 small mb-2"><i class="bi bi-shield-exclamation me-1"></i>本地桥接（端口 ${escapeHtml(String(info.bridge_endpoint || '40654'))}）尚未就绪，为避免拉取云端漫游暂不能同步，请稍候刷新状态或重启 QCE。</div>` : '') +
+            (!info.running && !info.launcher_exists
+                ? `<div class="alert alert-warning py-2 px-3 small mb-0">
+                    <div class="d-flex flex-wrap align-items-center gap-2">
+                        <span class="flex-grow-1"><i class="bi bi-exclamation-triangle me-1"></i>未检测到 QCE 安装目录，也没有发现运行中的 QCE 服务。请先安装第三方工具 QQ Chat Exporter（QCE），或点击自动检测重新定位。</span>
+                        <button class="btn btn-sm btn-outline-primary" data-action="integration-detect" data-platform="qce"><i class="bi bi-magic me-1"></i>自动检测安装位置</button>
+                        <a class="btn btn-sm btn-outline-secondary" href="https://github.com/shuakami/qq-chat-exporter/releases" target="_blank" rel="noopener">下载 QCE</a>
+                    </div>
+                    <div class="text-muted mt-1">当前检测路径：<code>${escapeHtml(info.qce_dir || '未配置')}</code>${info.detected_dir ? ` · 自动检测到：<code>${escapeHtml(info.detected_dir)}</code>` : ''} · 详细步骤见上方「第三方导出工具集成」。</div>
+                </div>`
+                : (!info.running
+                    ? `<div class="alert alert-info py-2 px-3 small mb-0"><i class="bi bi-info-circle me-1"></i>QCE 尚未启动。点击右上角 <strong>“启动 QCE（接管 QQ）”</strong> 即可自动重启 QQ 并加载插件，首次启动后 QQ 若要求扫码/手机确认请完成一次登录。安装目录：<code>${escapeHtml(info.qce_dir)}</code></div>`
+                    : (!info.qq_path ? `<div class="alert alert-warning py-2 px-3 small mb-0">未自动定位到 QQ.exe（当前检测到：${escapeHtml(info.qq_path || '无')}）</div>` : '')));
 
             if (info.online && !state.qceSessions.length) {
                 loadQCESessions(true).catch(() => {});
@@ -1083,14 +1236,14 @@
     async function refreshCurrent(options = {}) {
         if (state.page === 'dashboard') return loadDashboard();
         if (state.page === 'import') {
-            const jobs = [loadMoectStatus(), loadQCEStatus(), loadImportHistory()];
+            const jobs = [loadIntegrationStatus(), loadMoectStatus(), loadQCEStatus(), loadImportHistory()];
             return Promise.all(jobs).then(() => { loadMoectConversations(true).catch(() => {}); });
         }
         if (state.page === 'analytics') return loadAnalytics();
         if (state.page === 'annual') return loadAnnual();
         if (state.page === 'export') return loadExportCandidates();
         if (state.page === 'database') return state.database.table ? loadDatabaseRows(state.database.table, state.database.page) : loadDatabaseTables();
-        if (state.page === 'config') return Promise.all([loadUsers(true), loadAIConfig()]);
+        if (state.page === 'config') return Promise.all([loadUsers(true), loadAIConfig(), loadIntegrationStatus()]);
     }
 
     function bindEvents() {
@@ -1138,6 +1291,8 @@
                     case 'save-user': await saveUser(el.dataset.userId); break;
                     case 'parse-qq-remark': await parseQQRemark(); break;
                     case 'save-paths': await savePaths(); break;
+                    case 'integration-detect': await runIntegrationDetect(el.dataset.platform || null); break;
+                    case 'integration-test': await runIntegrationTest(el.dataset.platform); break;
                     case 'save-ai-config': await saveAIConfig(); break;
                     case 'cleanup-db': await cleanupDb(); break;
                     case 'import': await importData(el.dataset.platform); break;
