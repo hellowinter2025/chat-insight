@@ -497,7 +497,7 @@
                 </div>
                 <div class="ic-links">
                     <a href="${escapeAttr(p.repo)}" target="_blank" rel="noopener"><i class="bi bi-github me-1"></i>项目主页</a>
-                    <a href="${escapeAttr(p.releases)}" target="_blank" rel="noopener"><i class="bi bi-box-arrow-up-right me-1"></i>下载</a>
+                    <a href="${escapeAttr(p.releases)}" target="_blank" rel="noopener"><i class="bi bi-box-arrow-up-right me-1"></i>Releases 下载</a>
                     <a href="${escapeAttr(p.docs)}" target="_blank" rel="noopener"><i class="bi bi-book me-1"></i>集成说明</a>
                 </div>
             </div>
@@ -513,8 +513,19 @@
             <div class="ic-actions">
                 <button class="btn btn-sm btn-outline-primary" data-action="integration-detect" data-platform="${escapeAttr(p.id)}"><i class="bi bi-magic me-1"></i>自动检测并填入</button>
                 <button class="btn btn-sm btn-outline-secondary" data-action="integration-test" data-platform="${escapeAttr(p.id)}"><i class="bi bi-plug me-1"></i>测试连接</button>
+                <button class="btn btn-sm btn-outline-secondary" data-action="integration-prompt" data-platform="${escapeAttr(p.id)}"><i class="bi bi-robot me-1"></i>复制 Agent 提示词</button>
+                <a class="btn btn-sm btn-outline-secondary" href="${escapeAttr(p.releases)}" target="_blank" rel="noopener"><i class="bi bi-download me-1"></i>Releases 下载</a>
                 <span class="ic-test-result small" id="ic-test-${escapeAttr(p.id)}"></span>
             </div>
+            <details class="ic-prompt">
+                <summary><i class="bi bi-robot me-1"></i>不会配置？复制这段提示词给 AI Agent，让它帮你安装并配置 ${escapeHtml(p.name)}</summary>
+                <div class="small text-muted mt-2">把下面整段提示词粘贴给能执行本机命令的 AI Agent（WorkBuddy、Claude Code、Cursor 等），它会按你的实际路径完成检测、写配置与连通验证。提示词里已包含当前检测状态与 Releases 下载地址。</div>
+                <pre class="ic-prompt-text" id="ic-prompt-${escapeAttr(p.id)}">${escapeHtml(p.prompt || '')}</pre>
+                <div class="ic-prompt-actions">
+                    <button class="btn btn-sm btn-outline-primary" data-action="integration-prompt" data-platform="${escapeAttr(p.id)}"><i class="bi bi-clipboard me-1"></i>复制提示词</button>
+                    <a class="btn btn-sm btn-outline-secondary" href="${escapeAttr(p.releases)}" target="_blank" rel="noopener"><i class="bi bi-box-arrow-up-right me-1"></i>打开 ${escapeHtml(p.name)} Releases</a>
+                </div>
+            </details>
             <details class="ic-steps">
                 <summary>使用步骤 · 接入方式 · 许可说明</summary>
                 <ol>${(p.steps || []).map(s => `<li>${escapeHtml(s)}</li>`).join('')}</ol>
@@ -581,6 +592,49 @@
         await loadIntegrationStatus();
         if ($('#moect-status')) loadMoectStatus();
         if ($('#qce-status')) loadQCEStatus();
+    }
+
+    async function copyText(text) {
+        if (!text) return false;
+        try {
+            if (navigator.clipboard && window.isSecureContext) {
+                await navigator.clipboard.writeText(text);
+                return true;
+            }
+        } catch (error) { /* 降级到 execCommand */ }
+        const area = document.createElement('textarea');
+        area.value = text;
+        area.setAttribute('readonly', 'readonly');
+        area.style.position = 'fixed';
+        area.style.top = '-1000px';
+        area.style.opacity = '0';
+        document.body.appendChild(area);
+        area.select();
+        let ok = false;
+        try { ok = document.execCommand('copy'); } catch (error) { ok = false; }
+        area.remove();
+        return ok;
+    }
+
+    async function runIntegrationPrompt(platform) {
+        const platforms = state.integrations?.platforms || {};
+        const ids = platform ? [platform] : ['moect', 'qce'];
+        const parts = [];
+        ids.forEach((id) => {
+            const item = platforms[id];
+            const text = (item?.prompt || $(`#ic-prompt-${id}`)?.textContent || '').trim();
+            if (text) parts.push(text);
+        });
+        if (!parts.length) { toast('尚未获取到提示词，请稍候重试', 'warning'); return; }
+        const ok = await copyText(parts.join('\n\n' + '='.repeat(48) + '\n\n'));
+        const label = platform ? (platforms[platform]?.name || platform) : 'Moect + QCE';
+        if (ok) {
+            toast(`已复制 ${label} 的 Agent 配置提示词，粘贴给 AI Agent 即可让它帮你配置`, 'success', 4500);
+            const out = platform ? $(`#ic-test-${platform}`) : null;
+            if (out) { out.className = 'ic-test-result small text-success'; out.textContent = '提示词已复制到剪贴板，可粘贴给 AI Agent。'; }
+        } else {
+            toast('复制失败，请展开「Agent 提示词」手动复制', 'error');
+        }
     }
 
     async function runIntegrationTest(platform) {
@@ -1301,6 +1355,7 @@
                     case 'save-paths': await savePaths(); break;
                     case 'integration-detect': await runIntegrationDetect(el.dataset.platform || null); break;
                     case 'integration-test': await runIntegrationTest(el.dataset.platform); break;
+                    case 'integration-prompt': await runIntegrationPrompt(el.dataset.platform || null); break;
                     case 'save-ai-config': await saveAIConfig(); break;
                     case 'cleanup-db': await cleanupDb(); break;
                     case 'import': await importData(el.dataset.platform); break;

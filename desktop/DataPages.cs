@@ -48,6 +48,47 @@ public partial class MainWindow
         var filter = Field("搜索名称或账号");
         var kind = Choice("会话类型", ["全部类型", "好友", "群聊"]);
         var source = Hint("点击“检查状态”可查看本机工具与在线账号。");
+        JsonNode? toolData = null;
+        string ToolUrl(string id, string key)
+        {
+            var value = toolData?[id]?[key]?.ToString();
+            if (!string.IsNullOrEmpty(value)) return value;
+            return id == "moect"
+                ? (key == "releases" ? "https://github.com/mofan6/Moect/releases" : "https://github.com/mofan6/Moect")
+                : (key == "releases" ? "https://github.com/shuakami/qq-chat-exporter/releases" : "https://github.com/shuakami/qq-chat-exporter");
+        }
+        string ToolPrompt(string id) => toolData?[id]?["prompt"]?.ToString() ?? "";
+        void OpenExternal(string url)
+        {
+            if (string.IsNullOrWhiteSpace(url)) { Status("尚未获取到链接，请稍候重试。"); return; }
+            try { System.Diagnostics.Process.Start(new System.Diagnostics.ProcessStartInfo(url) { UseShellExecute = true }); }
+            catch (Exception ex) { Status("无法打开浏览器：" + ex.Message); }
+        }
+        var copyHint = Hint("");
+        void CopyToolPrompt(string id)
+        {
+            var text = ToolPrompt(id);
+            if (string.IsNullOrWhiteSpace(text)) { copyHint.Text = "尚未获取到提示词，请稍候重试。"; return; }
+            try
+            {
+                for (int attempt = 0; ; attempt++)
+                {
+                    try { System.Windows.Clipboard.SetText(text); break; }
+                    catch (System.Runtime.InteropServices.COMException) when (attempt < 3) { System.Threading.Thread.Sleep(80); }
+                }
+            }
+            catch (Exception ex) { copyHint.Text = "复制到剪贴板失败：" + ex.Message; return; }
+            var name = id == "qce" ? "QQ Chat Exporter（QCE）" : "Moect";
+            copyHint.Text = $"已复制 {name} 的 Agent 配置提示词 ✓ 粘贴给能执行本机命令的 AI Agent 即可让它帮你配置。";
+            Status($"已复制 {name} 的 Agent 配置提示词。");
+        }
+        var promptBox = Named(new TextBox
+        {
+            IsReadOnly = true, TextWrapping = TextWrapping.Wrap, AcceptsReturn = true,
+            FontFamily = new System.Windows.Media.FontFamily("Consolas"), FontSize = 12,
+            MinHeight = 120, MaxHeight = 240, VerticalScrollBarVisibility = ScrollBarVisibility.Auto,
+            Visibility = Visibility.Collapsed, Margin = new Thickness(0, 6, 0, 6)
+        }, "Agent 配置提示词");
         var batches = Selector("Moect 导出批次");
         var batchArea = Stack(Hint("选择一批已有记录，可将其路径填入上方文件夹。"), batches);
         batchArea.Visibility = Visibility.Collapsed;
@@ -152,6 +193,7 @@ public partial class MainWindow
             batchArea.Visibility = Visibility.Collapsed;
             scan.Visibility = refresh.Visibility = QQ() ? Visibility.Collapsed : Visibility.Visible;
             launch.Visibility = QQ() ? Visibility.Visible : Visibility.Collapsed;
+            promptBox.Text = ToolPrompt(QQ() ? "qce" : "moect");
             source.Text = QQ() ? "使用 QCE 连接本机 QQ。仅同步已缓存的消息。" : "连接 Moect 读取已有微信快照，刷新可能需要在 Moect 中确认。";
         };
         async Task Load(bool sync)
@@ -173,7 +215,9 @@ public partial class MainWindow
         var toolInfo = Hint("正在检测 Moect 与 QQ Chat Exporter（QCE）的安装位置…");
         async Task LoadTools()
         {
-            var tools = (await api.Call("integrations/status"))["platforms"]!;
+            var status = await api.Call("integrations/status");
+            var tools = status["platforms"]!;
+            toolData = tools;
             var lines = new List<string>();
             foreach (var (id, title) in new[] { ("moect", "微信 · Moect"), ("qce", "QQ · QCE") })
             {
@@ -189,6 +233,7 @@ public partial class MainWindow
                     foreach (var problem in problems) lines.Add($"　· {problem}");
             }
             toolInfo.Text = string.Join("\n", lines);
+            promptBox.Text = ToolPrompt(QQ() ? "qce" : "moect");
         }
         var toolCard = Card(Text("第三方导出工具与配置", 17, true),
             Hint("Chat Insight 不含聊天记录读取或导出实现：微信使用 Moect（github.com/mofan6/Moect），QQ 使用 QQ Chat Exporter（QCE，github.com/shuakami/qq-chat-exporter），均为独立第三方开源工具，需自行下载安装；本项目只通过本机接口或导出文件与它们对接。"),
@@ -201,7 +246,18 @@ public partial class MainWindow
                 Status(changes.Length > 0 ? "已自动检测并写入配置：" + string.Join("；", changes) : "已检测安装位置，当前配置有效，无需改动。");
             }, true, "正在检测 Moect 与 QCE 的安装位置…"),
                 ActionButton("重新检测", LoadTools)),
-            Hint("使用顺序：安装 Moect / QCE → 点击“自动检测并填入配置” → 在下方“连接本机工具”中点击“测试连接”并启动。"));
+            Row(ActionButton("下载 Moect（Releases）", () => { OpenExternal(ToolUrl("moect", "releases")); return Task.CompletedTask; }),
+                ActionButton("下载 QCE（Releases）", () => { OpenExternal(ToolUrl("qce", "releases")); return Task.CompletedTask; })),
+            Row(ActionButton("复制 Moect 提示词", () => { CopyToolPrompt("moect"); return Task.CompletedTask; }),
+                ActionButton("复制 QCE 提示词", () => { CopyToolPrompt("qce"); return Task.CompletedTask; }),
+                ActionButton("显示 / 隐藏提示词", () =>
+                {
+                    promptBox.Visibility = promptBox.Visibility == Visibility.Visible ? Visibility.Collapsed : Visibility.Visible;
+                    return Task.CompletedTask;
+                })),
+            promptBox,
+            copyHint,
+            Hint("不会配置？点「复制 … 提示词」，把整段提示词粘贴给能执行本机命令的 AI Agent（WorkBuddy、Claude Code、Cursor 等），它会按你的实际路径完成检测、写配置与连通验证；下载请点上方对应的 Releases 按钮。使用顺序：安装 Moect / QCE → 自动检测并填入配置 → 在下方「连接本机工具」中测试连接并启动。"));
         Add(toolCard, Row(Text("数据来源"), platform),
             Card(Text("从文件夹导入", 17, true), Hint("选择包含聊天 JSON 的导出目录。重复消息会按来源标识跳过。"),
                  Browse(folder), Row(ActionButton("开始导入", () => Load(false), true, "正在导入…"), scan), batchArea),

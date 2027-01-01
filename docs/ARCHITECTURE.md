@@ -407,7 +407,7 @@ QCE 为 shuakami 的独立开源项目（GPL-3.0，基于 NapCatQQ，<https://gi
 
 ### 7.3 第三方集成检测与引导（`processors/integrations.py`）
 
-- 统一维护 Moect / QCE 的元数据（作者、仓库、下载与文档地址、许可、适配版本、对接说明、使用步骤）与状态汇总：`integration_status()` 返回两者的「配置路径 / 自动检测路径 / 来源（configured / detected / missing）/ 是否安装 / Token 状态 / 问题列表」。
+- 统一维护 Moect / QCE 的元数据（作者、仓库、下载与文档地址、许可、适配版本、对接说明、使用步骤）与状态汇总：`integration_status()` 返回两者的「配置路径 / 自动检测路径 / 来源（configured / detected / missing）/ 是否安装 / Token 状态 / 问题列表 / `prompt`（`agent_prompt()` 生成的 Agent 配置提示词，含项目目录、配置文件绝对路径、当前检测状态、Releases 下载地址、分步指令与约束）」。
 - `detect_and_apply(platforms, apply, overwrite)`：重新扫描并可选写入 `config.json`（默认只填补空值或修正失效路径，不覆盖有效配置）。
 - `test_integration(platform)`：Moect 启动一次 `MoectMCP.exe` 调 `history_status`；QCE 探测本机 HTTP 服务、NapCat 在线与 Token 状态，返回成功信息或修复提示。
 - 对应接口：`GET /api/integrations/status`、`POST /api/integrations/detect`、`POST /api/integrations/test`；导入页顶部「第三方导出工具集成」卡片与配置页「数据与集成路径」自动检测按钮均调用这些接口。
@@ -595,7 +595,7 @@ flowchart LR
 | GET | `/api/test` | 连通性测试 |
 | GET | `/api/refresh` | 刷新基础缓存 |
 | POST | `/api/config/paths` | 保存路径配置（写入 `config.json`） |
-| GET | `/api/integrations/status` | 第三方工具（Moect / QCE）安装与配置状态、检测路径、问题提示、元数据 |
+| GET | `/api/integrations/status` | 第三方工具（Moect / QCE）安装与配置状态、检测路径、问题提示、元数据、`prompt`（可复制的 Agent 配置提示词） |
 | POST | `/api/integrations/detect` | 重新自动检测安装位置；`{"platform": "moect|qce", "apply": true}` 可选写回配置 |
 | POST | `/api/integrations/test` | 测试与 Moect MCP / QCE 服务的连接（`{"platform": "moect|qce"}`） |
 | GET/POST | `/api/ai/config` | 读取/保存 AI 配置（模型、Base URL、API Key；Key 仅返回是否已配置） |

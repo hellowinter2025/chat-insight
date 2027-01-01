@@ -7,6 +7,8 @@
 
 本项目内置对 **QQ Chat Exporter（QCE）v6.4.x**（Framework / NapCat 模式；已验证 v6.4.4）的直连集成，无需每次手动导出 JSON 再导入。QCE 为第三方独立项目，不随本仓库分发。
 
+> **让 AI Agent 帮你配置**：打开本应用的「导入与同步」页（网页版为「数据同步与导入」），在 QCE 卡片点击 **复制 Agent 提示词**（或展开查看全文），把整段提示词粘贴给能执行本机命令的 AI Agent（WorkBuddy、Claude Code、Cursor 等）。提示词已包含项目与配置文件的绝对路径、当前检测状态、QCE Releases 下载地址（<https://github.com/shuakami/qq-chat-exporter/releases>）、需要写入的 `config.json` 字段（`paths.qce_dir`）、端口（40653 / 40654）与 Token 位置（`%USERPROFILE%\.qq-chat-exporter\security.json`），以及 `python cli.py sync qce` 验证步骤，Agent 会据此完成安装引导、路径写入与连通验证。
+
 ## 一键使用流程
 
 1. 打开「数据导入」页面的 **QQ · QCE 直连** 面板。

@@ -21,9 +21,10 @@
     <div class="panel-header align-items-start">
         <div>
             <h2><span class="panel-title-icon violet"><i class="bi bi-puzzle"></i></span>第三方导出工具集成</h2>
-            <div class="text-muted small mt-1">Chat Insight 不含聊天记录读取 / 导出实现，需配合两个独立开源工具：微信使用 <strong>Moect</strong>，QQ 使用 <strong>QQ Chat Exporter（QCE）</strong>。下方自动检测本机安装位置，可一键填入配置并测试连通性。</div>
+            <div class="text-muted small mt-1">Chat Insight 不含聊天记录读取 / 导出实现，需配合两个独立开源工具：微信使用 <strong>Moect</strong>，QQ 使用 <strong>QQ Chat Exporter（QCE）</strong>。下方自动检测本机安装位置，可一键填入配置并测试连通性；不会配置时，可复制卡片里的 <strong>Agent 配置提示词</strong> 发给能执行本机命令的 AI Agent，让它代为安装、写配置并验证。</div>
         </div>
         <div class="toolbar-row">
+            <button class="btn btn-sm btn-outline-secondary" data-action="integration-prompt"><i class="bi bi-robot me-1"></i>复制 Agent 提示词（全部）</button>
             <button class="btn btn-sm btn-outline-primary" data-action="integration-detect"><i class="bi bi-magic me-1"></i>自动检测并填入配置</button>
         </div>
     </div>

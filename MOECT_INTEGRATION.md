@@ -7,6 +7,8 @@
 
 本项目微信数据来源为 Moect（支持微信 4.x）提供的两种接入方式，旧版 WeFlow / chatInfo 格式不再支持。
 
+> **让 AI Agent 帮你配置**：打开本应用的「导入与同步」页（网页版为「数据同步与导入」），在 Moect 卡片点击 **复制 Agent 提示词**（或展开查看全文），把整段提示词粘贴给能执行本机命令的 AI Agent（WorkBuddy、Claude Code、Cursor 等）。提示词已包含项目与配置文件的绝对路径、当前检测状态、Moect Releases 下载地址（<https://github.com/mofan6/Moect/releases>）、需要写入的 `config.json` 字段（`paths.moect_mcp` / `paths.moect_export`）以及 `python cli.py sync moect` 验证步骤，Agent 会据此完成安装引导、路径写入与连通验证。
+
 ## 两种接入方式
 
 | 方式 | 是否需要导出 | 数据完整度 | 适用场景 |

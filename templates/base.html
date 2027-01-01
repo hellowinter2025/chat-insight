@@ -19,7 +19,7 @@
     </script>
     <link rel="stylesheet" href="{{ url_for('static', filename='vendor/bootstrap.min.css') }}">
     <link rel="stylesheet" href="{{ url_for('static', filename='vendor/bootstrap-icons/bootstrap-icons.min.css') }}">
-    <link rel="stylesheet" href="{{ url_for('static', filename='css/custom.css') }}?v=20270101int1">
+    <link rel="stylesheet" href="{{ url_for('static', filename='css/custom.css') }}?v=20270101int3">
     {% block head %}{% endblock %}
 </head>
 <body data-page="{{ active_page|default('dashboard') }}">
@@ -124,7 +124,7 @@
         window.APP_PAGE = "{{ active_page|default('dashboard') }}";
         window.APP_CONFIG = {{ app_config|default({})|tojson }};
     </script>
-    <script src="{{ url_for('static', filename='js/app.js') }}?v=20270101int2"></script>
+    <script src="{{ url_for('static', filename='js/app.js') }}?v=20270101int4"></script>
     {% block scripts %}{% endblock %}
 </body>
 </html>
