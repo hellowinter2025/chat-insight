@@ -81,16 +81,25 @@ class ProgressTracker:
             message: 进度描述信息
         """
         with self.lock:
-            if task_id in self.tasks:
-                self.tasks[task_id].update({
-                    'progress': min(max(progress, 0), 100),  # 限制在0-100范围内
-                    'message': message,
-                    'updated_at': datetime.now().isoformat(),
-                    'status': 'processing'
-                })
-                logger.debug(f"任务 {task_id} 进度更新: {progress}% - {message}")
-            else:
+            task = self.tasks.get(task_id)
+            if task is None:
                 logger.warning(f"尝试更新不存在的任务: {task_id}")
+                return
+            if task.get('status') in ('completed', 'failed', 'cancelled'):
+                # 终态任务不再接受进度覆盖，避免出现“已完成又被改回处理中”
+                return
+            new_progress = min(max(int(progress), 0), 100)
+            current = int(task.get('progress') or 0)
+            if new_progress < current:
+                # 进度只增不减，防止并发回调导致倒退
+                new_progress = current
+            task.update({
+                'progress': new_progress,
+                'message': message,
+                'updated_at': datetime.now().isoformat(),
+                'status': 'processing'
+            })
+            logger.debug(f"任务 {task_id} 进度更新: {new_progress}% - {message}")
     
     def complete(self, task_id: str, result: Any = None):
         """

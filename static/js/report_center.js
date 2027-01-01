@@ -287,54 +287,36 @@
                     .map(uid => groupCandidatesCache.find(c => String(c.user_id) === String(uid)))
                     .filter(Boolean);
                 const isMerged = chosenGroups.length > 1;
-                const isQQGroup = chosenGroups.some(g => (g.platform || '') === 'qq');
-                const scopeWord = isMerged ? `所选 ${chosenGroups.length} 个群聊（合并统计）` : '本群';
-                const loadingMessages = isQQGroup
-                    ? [
-                        `正在读取${scopeWord}所选日期范围内的全部消息...`,
-                        '正在按群名片与 QQ 原昵称清洗成员名字（不使用好友备注）...',
-                        `正在统计${isMerged ? '跨群合并后的' : ''}发言榜、月度话事人与时间分布...`,
-                        '正在提取词云并生成报告（头像与图表随后加载）...'
-                    ]
-                    : [
-                        `正在读取${scopeWord}所选日期范围内的全部消息与微信快照...`,
-                        `正在还原发言者身份并优先匹配群昵称与真实头像${isMerged ? '（跨群按 wxid 合并同一人）' : ''}...`,
-                        `正在统计${isMerged ? '跨群合并后的' : ''}发言榜、月度话事人与时间分布...`,
-                        '正在提取词云并生成报告（头像与图表随后加载）...'
-                    ];
-                let step = 0;
-                const stepTimer = setInterval(() => {
-                    step = Math.min(loadingMessages.length - 1, step + 1);
-                    if (progressBar) progressBar.style.width = `${20 + step * 22}%`;
-                    if (progressText) progressText.textContent = loadingMessages[step];
-                }, 2500);
-                try {
-                    const result = await api('/api/group/report', {
-                        method: 'POST',
-                        headers: { 'Content-Type': 'application/json' },
-                        body: JSON.stringify(params)
-                    });
-                    clearInterval(stepTimer);
-                    if (result.report_id) {
-                        if (progressBar) progressBar.style.width = '100%';
-                        if (progressText) progressText.textContent = isMerged ? '群聊合并年度报告生成完成，已在新标签页打开' : '群聊年度报告生成完成，已在新标签页打开';
-                        navigateReportWindow(reportWin, `/report-view/${encodeURIComponent(result.report_id)}`);
-                        loadHistoryReports().catch(() => {});
-                    } else {
-                        throw new Error('群报告生成接口未返回 report_id');
-                    }
-                } finally {
-                    clearInterval(stepTimer);
+                // 异步任务 + 真实阶段进度：进度条与文案完全来自后端 ProgressTracker，不再用假定时器推进
+                const result = await api('/api/group/report', {
+                    method: 'POST',
+                    headers: { 'Content-Type': 'application/json' },
+                    body: JSON.stringify({ ...params, async: true })
+                });
+                if (result.task_id) {
+                    pollReportTask(result.task_id, reportWin);
+                    return;
                 }
-                if (button) button.disabled = false;
-                return;
+                if (result.report_id) {
+                    if (progressBar) progressBar.style.width = '100%';
+                    if (progressText) progressText.textContent = isMerged ? '群聊合并年度报告生成完成，已在新标签页打开' : '群聊年度报告生成完成，已在新标签页打开';
+                    navigateReportWindow(reportWin, `/report-view/${encodeURIComponent(result.report_id)}`);
+                    loadHistoryReports().catch(() => {});
+                    if (button) button.disabled = false;
+                    return;
+                }
+                throw new Error('群报告生成接口未返回任务编号');
             }
             if (params.type === 'duo') {
                 const result = await api('/api/duo/report', {
                     method: 'POST',
                     headers: { 'Content-Type': 'application/json' },
-                    body: JSON.stringify(params)
+                    body: JSON.stringify({ ...params, async: true })
                 });
+                if (result.task_id) {
+                    pollReportTask(result.task_id, reportWin);
+                    return;
+                }
                 if (result.report_id) {
                     navigateReportWindow(reportWin, `/report-view/${encodeURIComponent(result.report_id)}`);
                     loadHistoryReports().catch(() => {});
@@ -353,7 +335,7 @@
                 body: JSON.stringify(params)
             });
             currentTaskId = result.task_id;
-            startPolling(reportWin);
+            pollReportTask(result.task_id, reportWin);
         } catch (error) {
             if (reportWin && !reportWin.closed) reportWin.close();
             toast(error.message, 'error');
@@ -369,15 +351,20 @@
         }
     }
 
-    function startPolling(reportWin = null) {
+    function setProgressUI(percent, message) {
+        const p = Math.max(0, Math.min(100, Math.round(Number(percent) || 0)));
+        if ($('#reportProgressBar')) $('#reportProgressBar').style.width = `${p}%`;
+        if ($('#progressText')) $('#progressText').textContent = `${message || '正在生成报告...'}（${p}%）`;
+    }
+
+    function pollReportTask(taskId, reportWin = null) {
         clearInterval(pollingTimer);
+        if (!taskId) return;
         pollingTimer = setInterval(async () => {
-            if (!currentTaskId) return;
             try {
-                const progress = await api(`/api/reports/progress/${currentTaskId}`);
-                const percent = progress.progress || progress.percentage || 0;
-                if ($('#reportProgressBar')) $('#reportProgressBar').style.width = `${percent}%`;
-                if ($('#progressText')) $('#progressText').textContent = progress.message || `生成中 ${percent}%`;
+                const progress = await api(`/api/reports/progress/${taskId}`);
+                const percent = progress.progress ?? progress.percentage ?? 0;
+                setProgressUI(percent, progress.message);
                 if (progress.status === 'completed') {
                     clearInterval(pollingTimer);
                     if ($('#generateReportBtn')) $('#generateReportBtn').disabled = false;
@@ -391,12 +378,16 @@
                         try { sessionStorage.setItem('duo_inline_report', JSON.stringify(progress.report || progress)); } catch (e) {}
                         navigateReportWindow(reportWin, '/report-view/inline');
                     }
-                }
-                if (progress.status === 'error' || progress.status === 'failed') {
+                } else if (progress.status === 'error' || progress.status === 'failed' || progress.status === 'cancelled') {
                     clearInterval(pollingTimer);
                     if (reportWin && !reportWin.closed) reportWin.close();
                     if ($('#generateReportBtn')) $('#generateReportBtn').disabled = false;
-                    toast(progress.message || '报告生成失败', 'error');
+                    toast(progress.message || progress.error || '报告生成失败', 'error');
+                } else if (progress.status === 'not_found') {
+                    clearInterval(pollingTimer);
+                    if (reportWin && !reportWin.closed) reportWin.close();
+                    if ($('#generateReportBtn')) $('#generateReportBtn').disabled = false;
+                    toast('生成任务不存在或已过期，请重试', 'error');
                 }
             } catch (error) {
                 clearInterval(pollingTimer);
@@ -404,7 +395,7 @@
                 if ($('#generateReportBtn')) $('#generateReportBtn').disabled = false;
                 toast(error.message, 'error');
             }
-        }, 1200);
+        }, 400);
     }
 
     async function loadHistoryReports() {

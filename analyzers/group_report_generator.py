@@ -368,8 +368,18 @@ class GroupReportGenerator:
     # ------------------------------------------------------------------ 生成主流程
     def generate_group_report(self, group_user_id: Optional[int] = None, start_date: Optional[str] = None,
                               end_date: Optional[str] = None, ranking_limit: int = 20,
-                              group_user_ids: Optional[List[int]] = None) -> Dict[str, Any]:
+                              group_user_ids: Optional[List[int]] = None,
+                              progress_callback=None) -> Dict[str, Any]:
         t_start = datetime.now()
+
+        def _p(pct, msg):
+            if progress_callback is not None:
+                try:
+                    progress_callback(pct, msg)
+                except Exception:
+                    pass
+
+        _p(1, '正在读取群聊基础信息...')
         ranking_limit = max(5, min(int(ranking_limit or 20), 50))
         # 解析要统计的群 ID：单群 = 1 个；多群 = 合并当作一个虚拟群统计
         raw_ids: List[Any] = []
@@ -428,6 +438,7 @@ class GroupReportGenerator:
             start_bound = f'{sd} 00:00:00'
             end_bound = (datetime.strptime(ed, '%Y-%m-%d') + timedelta(days=1)).strftime('%Y-%m-%d 00:00:00')
 
+            _p(4, '正在读取所选时间范围内的群消息...')
             raw_rows = conn.execute(f'''
                 SELECT user_id, sender_id, message, timestamp, message_type, platform, raw_data
                 FROM chat_messages
@@ -496,6 +507,7 @@ class GroupReportGenerator:
             if is_merged:
                 return {'error': f'所选 {len(ids)} 个群聊在 {sd} 至 {ed} 内没有聊天记录'}
             return {'error': f'该群在 {sd} 至 {ed} 内没有聊天记录'}
+        _p(22, f'已读取 {len(raw_rows):,} 条群消息，正在解析发送者与群名片...')
 
         # ---- 预解析原始 JSON & 本人 wxid / Moect server_id 映射 ----
         parsed: List[Tuple[Any, Optional[dict], bool]] = []
@@ -597,6 +609,7 @@ class GroupReportGenerator:
                     needed_wxids.add(wx)
         contact_nicks = self._load_contact_nicknames(list(needed_wxids)) if platform == 'wechat' else {}
 
+        _p(40, '正在汇总成员发言榜、时间分布与连发统计...')
         # ---- 成员聚合器 ----
         members: Dict[str, Dict[str, Any]] = {}
         hourly = [0] * 24
@@ -783,6 +796,7 @@ class GroupReportGenerator:
         speaker_count = len(members)
         if valid_count == 0:
             return {'error': '所选群聊在所选时间段内仅有系统提示消息，暂无可统计聊天内容'}
+        _p(68, '正在解析入榜成员的群昵称与头像...')
 
         # ---- 名字与头像解析（群昵称优先） ----
         member_info_cache: Dict[str, Dict[str, Any]] = {}
@@ -1093,6 +1107,7 @@ class GroupReportGenerator:
         if avatar_entries:
             register_group_member_avatars(avatar_entries)
 
+        _p(84, '正在整理排行榜、月度话事人与潜水榜...')
         # 预热头像：已解析进 member_info_cache 的成员（含全部入榜者）+ 潜水墙头像
         token_set = []
         for info in member_info_cache.values():
@@ -1109,11 +1124,16 @@ class GroupReportGenerator:
         _prewarm_avatars_async(token_set)
 
         # 词云（群聊报告不展示「我的」专属词云，仅保留全群词云）
+        _p(86, '正在清洗文本并提取群聊高频词...')
         vocabulary = {'keywords': [], 'my_keywords': []}
         try:
-            vocabulary['keywords'] = extract_keywords_from_texts(all_texts, limit=60)
+            vocabulary['keywords'] = extract_keywords_from_texts(
+                all_texts, limit=60,
+                on_progress=lambda frac, _msg=None: _p(86 + int(10 * min(max(float(frac), 0.0), 1.0)),
+                                                       '正在清洗文本并提取群聊高频词...'))
         except Exception as exc:
             logger.warning(f'群关键词提取失败: {exc}')
+        _p(97, '正在汇总群年度报告内容...')
 
         # 合并群聊构成（各来源群贡献）
         merged_groups_info: List[Dict[str, Any]] = []
@@ -1218,6 +1238,7 @@ class GroupReportGenerator:
                 'silent': silent_note,
             },
         }
+        _p(99, '群年度报告内容已生成...')
         logger.info(
             f'群年度报告生成完成：{group_name}（{"合并 " + str(len(ordered_ids)) + " 个群" if is_merged else "单群"}），'
             f'{valid_count} 条，{speaker_count} 人发言，耗时 {(datetime.now() - t_start).total_seconds():.1f}s'

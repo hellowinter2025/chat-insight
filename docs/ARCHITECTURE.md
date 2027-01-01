@@ -193,9 +193,10 @@ ChatInsight/
 ├── utils/                      # 运行时辅助
 │   ├── config.py               # 兼容旧导入，转发至 core.config
 │   ├── memory_manager.py       # 内存上限控制
-│   ├── progress_tracker.py     # 任务进度（轮询）
+│   ├── progress_tracker.py     # 任务进度（轮询，单调不回退 + 终态保护）
 │   ├── thread_pool.py          # 线程池
-│   └── keyword_worker.py       # jieba 分词子进程 Worker
+│   ├── text_clean.py           # 词云文本清洗与确定性抽样（主进程/分词子进程共用）
+│   └── keyword_worker.py       # jieba 分词子进程 Worker（清洗 + 分词分片）
 ├── web/
 │   ├── app.py                  # Flask 应用、页面路由、全部 REST API
 │   └── ai_routes.py            # AI 配置/测试/模板/状态蓝图
@@ -462,17 +463,18 @@ flowchart LR
 
 ### 9.1 统一个人/双人报告流水线（`reports/generator.py`）
 
-- **入口**：`POST /api/reports/generate`（`type: personal`）；任务异步入线程池，返回 `task_id`，前端轮询 `/api/reports/progress/<task_id>`。
+- **入口**：`POST /api/reports/generate`（`type: personal`）；任务异步入线程池，返回 `task_id`，前端每 400ms 轮询 `/api/reports/progress/<task_id>`。
 - **参数**：`start_date`、`end_date`、`ranking_limit`（1–100，默认 20）、`enable_ai`、`type`。
-- **阶段**：
-  1. 校验参数 → `ProgressTracker` 建任务；
-  2. `_load_messages`：按时间范围加载消息（包含私聊 + 群聊，附带用户显示名、平台等）；
-  3. **群聊口径过滤** `_apply_group_scope(threshold=80)`：
-     - 自己在群里发的消息**全部计入**；
-     - 他人发送的消息：群成员数 ≤ 80 的小群计入，> 80 大群不计入总览与曲线；
-     - 单独产出 `group_analysis` 水群统计（水群条数、大群/小群分布等）。
-  4. 并发执行各项分析（线程池 + 内存管理器）：基础统计、时间分布、社交关系（好友排行、月度挚友、回复比、平均回复时长、连续聊天天数、最长连发等）、深度统计、关键词、AI 分析（可选）。
-  5. `_aggregate_results` 汇总为报告 JSON，写入 `reports` 表；返回 `report_id`。
+- **阶段**（括号内为 `ProgressTracker` 上报的进度区间，均带真实计数/阶段文案）：
+  1. 校验参数 → `ProgressTracker` 建任务（0–1%）；
+  2. 读取本人标识与群成员快照（4%）；
+  3. `_load_personal_messages` 读取消息（5–44%，按 `fetchmany(65536)` 实时上报 `已读取 / 总数`）：不 JOIN `users`、不取 `raw_data`，微信「是否本人发送」在 SQL 内用 `instr` 判定（与 Python 规则逐条核对 0 差异）；
+  4. **群聊口径**（47–56%）：自己在群里发的消息**全部计入**；他人发送的消息：群成员数 ≤ 80 的小群计入，> 80 大群不计入总览与曲线；同时累计 `group_analysis` 水群统计（水群条数、大群/小群分布等）；
+  5. 整理计入统计的消息为字典（56–66%，带已整理条数）；
+  6. 并发执行各项分析（66–92%）：基础统计、时间分布、社交关系（好友排行、月度挚友、回复比、平均回复时长、连续聊天天数、最长连发等）、深度统计（含词云清洗/分词，按分片上报子进度）；完成进度按各任务耗时权重加权；
+  7. `_aggregate_results` 汇总为报告 JSON，写入 `reports` 表，`complete(task_id, report_id)`（92–100%）。
+- **进度语义**：`ProgressTracker.update` 保证百分比只增不减（取 `max(当前, 新值)` 并钳制在 0–100），任务进入 `completed/failed/cancelled` 终态后拒绝任何后续覆盖，前端不会出现进度倒退或“完成后又回到处理中”。
+- **兼容**：旧的 `_load_messages` + `_apply_group_scope` 仍保留（供旧调用/脚本使用），其口径与新路径一致。
 - **数据模型**：`reports/models.py`（`BasicStats`、`TimeDistribution`、`FriendRanking`、`SocialRelations`、`AIAnalysis`、`ReportMetadata`、`PersonalReport`、`DuoReport`、`ReportType`、`ReportStatus` 及转换器）。
 
 ### 9.2 总览统计（未入库的即时查询）
@@ -489,6 +491,7 @@ flowchart LR
 ### 9.3 双人关系报告（`DuoReportGenerator`）
 
 - **入口**：`GET /api/duo/candidates`（选择聊天对象，可选「我」与某位好友）、`POST /api/duo/report`（`{user_id or contact id, start_date, end_date}`）。
+  - 请求体带 `"async": true` 时进入后台线程并返回 `{"status":"started","task_id":...}`，进度由 `generate_duo_report(..., progress_callback)` 的真实阶段回调写入 `ProgressTracker`（读取双方记录 2% → 基础统计 24% → 时间分布 42% → 互动分析 55% → 词云 72% → 内容生成 92% → AI 94% → 保存 97%），前端轮询 `/api/reports/progress/<task_id>`；不带 `async` 时保持同步返回 `report_id`。
 - **取数**：直接按 `user_id` 查询双方的私聊消息（`chat_type='private'`），不依赖统一流水线；`_speaker_side` 判断每条消息属于哪一方。
 - **分析内容**：
   - `_generate_basic_stats`：消息数、字数、活跃天数、双方占比、连发、连续天数；
@@ -501,7 +504,7 @@ flowchart LR
 
 ### 9.4 群聊年度报告（`GroupReportGenerator`）
 
-- **入口**：`GET /api/group/candidates`（群聊下拉：按消息量排序，返回群名、平台、消息数、成员数等）、`POST /api/group/report`。
+- **入口**：`GET /api/group/candidates`（群聊下拉：按消息量排序，返回群名、平台、消息数、成员数等）、`POST /api/group/report`；请求体带 `"async": true` 时走后台线程 + `ProgressTracker` 真实阶段进度（读取群信息 1% → 读取消息 4% → 解析发送者 22% → 汇总榜单 40% → 群昵称/头像 68% → 排行与月度 84% → 词云清洗（按分片 86→96%）→ 汇总 97% → 保存 99%），前端轮询 `/api/reports/progress/<task_id>`；不带 `async` 时保持同步返回 `report_id`。
 - **参数**：`group_user_ids`（1–20 个群，兼容旧的 `group_user_id`），`start_date`、`end_date`、`ranking_limit`。
 
 **单群模式**：统计该群期内消息。  
@@ -545,11 +548,12 @@ flowchart LR
 ### 9.5 词云与关键词抽取
 
 - `analyzers/keyword_utils.py`：
-  - `clean_message_for_keywords`：去 URL、表情符号、@、纯数字、标点等噪声；
-  - `extract_keywords_from_texts` / `count_keywords_from_texts` / `extract_keywords_for_groups`；
+  - `clean_message_for_keywords`（实现位于 `utils/text_clean.py`，供子进程复用）：去 URL、表情符号、@、纯数字、标点等噪声；
+  - `extract_keywords_from_texts` / `count_keywords_from_texts` / `extract_keywords_for_groups`（支持 `on_progress(fraction, message)` 进度回调）；
+  - 大文本走 `_clean_tokenize_parallel`：按总字符数均衡切分 ≤ `_KW_WORKERS` 个分片，子进程内一次完成「清洗 → 抽样 → 分词 → 统计」，父进程合并计数并回调分片进度；单进程/小数据自动回退；
   - `clean_keyword_list` / `clean_report_wordclouds`：过滤无意义词与历史脏词；
   - `warmup_keyword_pool`：启动预热。
-- `utils/keyword_worker.py`：仅依赖标准库 + jieba 的子进程 Worker，主进程通过 `ProcessPoolExecutor` 分发大文本分词，避免 GIL 阻塞 Flask 请求；文本超约 100 万字符时按均匀抽样统计。
+- `utils/keyword_worker.py`：仅依赖标准库 + jieba 的子进程 Worker，主进程通过常驻 `ProcessPoolExecutor` 分发「清洗 + 分词」分片，避免 GIL 阻塞 Flask 请求；文本超约 100 万字符时按字符位置确定性均匀抽样统计。
 - 词云点击原句：`reports/word_context.py` 的 `find_word_sentences` 按报告时间范围、报告类型与范围（私聊/群聊、双人、单群/合并群）检索包含该词的消息原句，分页返回；合并群报告会返回每条原句所属群名。接口：`GET /api/reports/<id>/word-sentences`。
 
 ### 9.6 AI 分析
@@ -794,6 +798,12 @@ AI 配置保存在 `ai_config.json`（`api_key` / `model` / `base_url`），同�
 | 头像异步下载、磁盘缓存、失败负缓存、并发限制 | 报告生成不因网络头像卡死 |
 | 前端并发绘制 `EXPORT_CONCURRENCY = 8` | 9 图 / 32 张套图 / 5 张长图快速生成 |
 | 长图分段（5 张） | 单张高度可控，适合微信发送与预览 |
+| 报告读取不 JOIN `users`、不取 `raw_data`，微信本人判定下推 SQL（`instr`） | 年度个人报告 142 万行读取由 ~10s 降到 ~5.5s，且不解析 39 万条 `raw_data` |
+| 读取 + 群聊口径 + 字典构建合并为 `_load_personal_messages` 单流程 | 省去旧 `_load_messages` + `_apply_group_scope` 的重复遍历（约省 3s） |
+| 词云「清洗 + 分词」分片并行（常驻进程池） | 8 核下深度统计从 ~6.6s 降到 ~4.5s，词云质量与串行基本一致 |
+| 本人标识 `_self_sender_ids`、头像目录按时间缓存（300s / 60s） | 避免每次生成报告重复扫描百万行或断言 `data_version` 失效 |
+| 内存上限：最长消息 Top10 用 `heapq` 代替全量排序 | 避免对 32 万条消息排序 |
+| 报告生成全链路真实进度（个人 / 双人 / 群聊统一走 `ProgressTracker` + 前端轮询） | 消除假定时器造成的进度跳变、倒退与“卡在 90%” |
 
 ---
 

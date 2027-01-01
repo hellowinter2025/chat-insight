@@ -124,6 +124,28 @@ def kw_worker_tokenize(items):
     return {tag: dict(c) for tag, c in counters.items()}, totals
 
 
+def kw_worker_clean_tokenize(args):
+    """在子进程内完成“清洗 → 抽样 → 分词统计”，把文本清洗也并行化。
+
+    args = (items, max_chars)，items 为 [(raw_text, tags)]；
+    返回 ({tag: {word: freq}}, {tag: total_tokens})。
+    """
+    from utils.text_clean import clean_message_for_keywords, sample_items, MAX_TEXT_CHARS
+    items, max_chars = args
+    cleaned = []
+    for text, tags in items:
+        if not tags:
+            continue
+        c = clean_message_for_keywords(text)
+        if c and c.strip():
+            cleaned.append((c[:MAX_TEXT_CHARS], tags))
+    if not cleaned:
+        return {}, {}
+    sampled = list(sample_items(cleaned, max_chars)) if max_chars else cleaned
+    counters, totals = tokenize_inline(sampled)
+    return {tag: dict(c) for tag, c in counters.items()}, totals
+
+
 def kw_worker_warmup(index):
     import jieba
     jieba.setLogLevel(60)

@@ -73,13 +73,23 @@ class DuoReportGenerator:
                           start_date: Optional[str] = None, 
                           end_date: Optional[str] = None,
                           use_ai: bool = False,
-                          contact_id: Optional[int] = None) -> Dict[str, Any]:
+                          contact_id: Optional[int] = None,
+                          progress_callback=None) -> Dict[str, Any]:
         """
         生成双人聊天报告。
 
         默认按「我 + 选定联系人」生成：只需传入 contact_id（该联系人的私聊会话）。
         为兼容旧调用，仍支持传 user1_id / user2_id 两位真实用户。
+        progress_callback(percent, message): 可选的真实阶段进度回调。
         """
+        def _p(pct, msg):
+            if progress_callback is not None:
+                try:
+                    progress_callback(pct, msg)
+                except Exception:
+                    pass
+
+        _p(2, "正在读取双方信息与聊天记录...")
         self_mode = contact_id is not None
         if not self_mode:
             if user1_id and not user2_id:
@@ -102,25 +112,32 @@ class DuoReportGenerator:
         
         if not messages:
             return {"error": "两人之间没有聊天记录"}
-        
+        _p(24, f"已读取 {len(messages):,} 条私聊消息，正在统计基础数据...")
+
         # 生成基础统计
         basic_stats = self._generate_basic_stats(messages, user1_info, user2_info)
-        
+        _p(42, "正在统计时间分布...")
+
         # 生成时间分布
         time_distribution = self._generate_time_distribution(messages)
-        
+        _p(55, "正在分析互动关系与回复节奏...")
+
         # 生成互动分析
         interaction_analysis = self._generate_interaction_analysis(messages, user1_info, user2_info)
-        
+        _p(72, "正在清洗文本并提取高频词...")
+
         # 生成关键词分析
         keywords_analysis = self._generate_keywords_analysis(messages)
-        
+        _p(92, "双人报告内容已生成...")
+
         # 生成AI分析（如果启用）
         ai_analysis = None
         if use_ai:
+            _p(94, "正在执行 AI 分析...")
             ai_analysis = self._generate_ai_analysis(messages, user1_info, user2_info)
         
         # 组装报告
+        _p(97, "正在整理并保存报告...")
         report = {
             "generated_at": datetime.now().isoformat(),
             "participants": {

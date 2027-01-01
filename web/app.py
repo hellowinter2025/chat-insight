@@ -788,6 +788,34 @@ def _validate_report_dates():
     return jsonify(status='error', message=msg, error=msg), 400
 
 
+def _run_report_job_in_background(task_type, params, job, task_label):
+    """把耗时的群聊/双人报告生成放到后台线程，返回 task_id。
+
+    job(progress) 成功时返回 report_id，业务失败时抛异常；
+    进度通过 ProgressTracker 暴露给前端轮询 /api/reports/progress/<task_id>。
+    """
+    tracker = get_global_progress_tracker()
+    task_id = tracker.create_task(task_type, params)
+    tracker.update(task_id, 1, f'正在准备{task_label}生成任务...')
+
+    def _progress(percent, message):
+        tracker.update(task_id, percent, message)
+
+    def _runner():
+        try:
+            report_id = job(_progress)
+            tracker.update(task_id, 99, f'{task_label}已保存，正在完成收尾...')
+            tracker.complete(task_id, report_id)
+        except ValueError as exc:
+            tracker.fail(task_id, str(exc))
+        except Exception as exc:
+            app.logger.error(f'{task_label}生成失败: {exc}', exc_info=True)
+            tracker.fail(task_id, str(exc))
+
+    threading.Thread(target=_runner, daemon=True, name=f'{task_type}-report').start()
+    return task_id
+
+
 @app.route('/api/duo/report', methods=['POST'])
 def api_generate_duo_report():
     try:
@@ -800,6 +828,32 @@ def api_generate_duo_report():
         except (TypeError, ValueError):
             return jsonify({'status': 'error', 'message': '联系人参数无效'}), 400
         use_ai = bool(data.get('use_ai') or data.get('enable_ai'))
+        if data.get('async'):
+            def _job(progress):
+                report = DuoReportGenerator().generate_duo_report(
+                    contact_id=contact_id,
+                    start_date=data.get('start_date'),
+                    end_date=data.get('end_date'),
+                    use_ai=use_ai,
+                    progress_callback=progress,
+                )
+                if 'error' in report:
+                    raise ValueError(report['error'])
+                report = clean_report_wordclouds(normalize_report_avatars(report))
+                report['report_type'] = 'duo'
+                return get_global_report_storage().save_report(report, {
+                    'type': 'duo',
+                    'start_date': data.get('start_date') or '2000-01-01',
+                    'end_date': data.get('end_date') or datetime.now().strftime('%Y-%m-%d'),
+                    'enable_ai': use_ai,
+                })
+            task_id = _run_report_job_in_background('duo', {
+                'contact_id': contact_id,
+                'start_date': data.get('start_date'),
+                'end_date': data.get('end_date'),
+                'use_ai': use_ai,
+            }, _job, '双人报告')
+            return jsonify({'status': 'started', 'task_id': task_id})
         report = DuoReportGenerator().generate_duo_report(
             contact_id=contact_id,
             start_date=data.get('start_date'),
@@ -866,6 +920,33 @@ def api_generate_group_report():
         end_date = (data.get('end_date') or '').strip()
         if not start_date or not end_date:
             return jsonify({'status': 'error', 'message': '请指定开始与结束日期'}), 400
+        if data.get('async'):
+            def _job(progress):
+                report = GroupReportGenerator().generate_group_report(
+                    group_user_id=group_user_ids[0],
+                    group_user_ids=group_user_ids,
+                    start_date=start_date,
+                    end_date=end_date,
+                    ranking_limit=ranking_limit,
+                    progress_callback=progress,
+                )
+                if 'error' in report:
+                    raise ValueError(report['error'])
+                report = normalize_report_avatars(report)
+                report['report_type'] = 'group'
+                return get_global_report_storage().save_report(report, {
+                    'type': 'group',
+                    'start_date': report.get('start_date') or start_date,
+                    'end_date': report.get('end_date') or end_date,
+                    'enable_ai': False,
+                })
+            task_id = _run_report_job_in_background('group', {
+                'group_user_ids': group_user_ids,
+                'start_date': start_date,
+                'end_date': end_date,
+                'ranking_limit': ranking_limit,
+            }, _job, '群聊年度报告')
+            return jsonify({'status': 'started', 'task_id': task_id})
         report = GroupReportGenerator().generate_group_report(
             group_user_id=group_user_ids[0],
             group_user_ids=group_user_ids,

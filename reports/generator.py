@@ -5,6 +5,7 @@
 """
 
 import json
+import heapq
 import logging
 import sys
 import os
@@ -14,6 +15,7 @@ from concurrent.futures import ThreadPoolExecutor, as_completed
 from datetime import datetime
 from pathlib import Path
 from typing import Dict, Any, List, Optional
+from array import array
 import sqlite3
 from core.sqlite_options import configure_cache
 
@@ -26,6 +28,38 @@ from utils.thread_pool import get_global_thread_pool
 
 # 全局实例
 _global_report_generator = None
+
+# 微信 raw_data 中“是否本人发送”的 SQL 判定，与 _is_self_message 的 Python 规则逐条等价
+# （优先级：is_sender 布尔 > direction outgoing/incoming > isSend 布尔/数字/字符串）。
+# 放在 SQL 里判定，可避免把 389 万字节级的 raw_data 取回 Python 再逐行 json.loads。
+_WECHAT_SELF_SQL = """CASE WHEN cm.platform = 'wechat' AND cm.raw_data IS NOT NULL AND cm.raw_data <> '' THEN
+  CASE
+    WHEN instr(cm.raw_data, '"is_sender": true') > 0 OR instr(cm.raw_data, '"is_sender":true') > 0 THEN 1
+    WHEN instr(cm.raw_data, '"is_sender": false') > 0 OR instr(cm.raw_data, '"is_sender":false') > 0 THEN 0
+    WHEN instr(cm.raw_data, '"direction": "outgoing"') > 0 OR instr(cm.raw_data, '"direction":"outgoing"') > 0 THEN 1
+    WHEN instr(cm.raw_data, '"direction": "incoming"') > 0 OR instr(cm.raw_data, '"direction":"incoming"') > 0 THEN 0
+    WHEN instr(cm.raw_data, '"isSend": true') > 0 OR instr(cm.raw_data, '"isSend":true') > 0 THEN 1
+    WHEN instr(cm.raw_data, '"isSend": false') > 0 OR instr(cm.raw_data, '"isSend":false') > 0 THEN 0
+    WHEN instr(cm.raw_data, '"isSend": 1') > 0 OR instr(cm.raw_data, '"isSend":1') > 0 THEN 1
+    WHEN instr(cm.raw_data, '"isSend": 0') > 0 OR instr(cm.raw_data, '"isSend":0') > 0 THEN 0
+    WHEN instr(cm.raw_data, '"isSend": "1"') > 0 OR instr(cm.raw_data, '"isSend":"1"') > 0 THEN 1
+    ELSE NULL END
+  ELSE NULL END"""
+
+_WORD_TYPES = ('text', 'reply', 'forward')
+_P_SUB_RE = re.compile(r'p\[.*?\]')
+_ROW_CHUNK = 65536
+
+
+def _count_words(message, message_type: str) -> int:
+    """文本字数统计：只统计 text/reply/forward，reply 去掉 p[...] 片段（与 _message_word_count 一致）。"""
+    if message is None or message_type not in _WORD_TYPES:
+        return 0
+    s = str(message)
+    if 'p[' in s:
+        s = _P_SUB_RE.sub('', s)
+    return len(s.strip())
+
 
 def get_global_report_generator():
     """获取全局报告生成器实例"""
@@ -281,6 +315,12 @@ class UnifiedReportGenerator:
         
         return True
     
+    def _report_progress(self, task_id: Optional[str], percent: int, message: str):
+        """上报阶段进度（没有 task_id 时直接忽略）。"""
+        if not task_id:
+            return
+        self.progress_tracker.update(task_id, percent, message)
+
     def _execute_analysis_pipeline(self, task_id: str, report_type: str, params: Dict[str, Any]):
         """
         执行分析流水线
@@ -290,67 +330,70 @@ class UnifiedReportGenerator:
             report_type: 报告类型
             params: 参数字典
         """
+        def report(percent: int, message: str):
+            self._report_progress(task_id, percent, message)
+
         try:
             console_log(f"🚀 开始执行分析流水线，任务ID: {task_id}", 'INFO')
             logger.info(f"开始执行分析流水线，任务ID: {task_id}")
-            
-            # 1. 准备数据 (10%)
-            self.progress_tracker.update(task_id, 10, "准备数据...")
-            console_log("📊 正在加载消息数据...", 'INFO')
-            messages, platform_count, chat_type_count = self._load_messages(params)
-            if not messages:
-                raise ValueError("未找到符合条件的消息数据")
-            console_log(f"✅ 成功加载 {len(messages)} 条消息数据", 'INFO')
 
-            # 群聊计入口径：我发的群消息全算；超过 80 人的大群，他人发送的消息不计入总览与曲线
+            # 1. 准备数据（0 → 66%，内部按读取/口径/整理分阶段上报真实进度）
+            report(1, "正在准备数据...")
+            console_log("📊 正在加载消息数据...", 'INFO')
             is_duo = params.get('type') == 'duo'
             if is_duo:
+                messages, platform_count, chat_type_count = self._load_messages(params)
+                if not messages:
+                    raise ValueError("未找到符合条件的消息数据")
                 scoped_messages = messages
                 group_analysis = None
+                console_log(f"✅ 成功加载 {len(messages)} 条消息数据", 'INFO')
             else:
-                scoped_messages, group_analysis = self._apply_group_scope(messages, threshold=80)
+                # 群聊计入口径：我发的群消息全算；超过 80 人的大群，他人发送的消息不计入总览与曲线
+                scoped_messages, group_analysis, platform_count, chat_type_count = self._load_personal_messages(
+                    params, threshold=80, progress=report)
+                total_loaded = len(scoped_messages) + int(group_analysis.get('excluded_other_messages') or 0)
+                if total_loaded == 0:
+                    raise ValueError("未找到符合条件的消息数据")
+                console_log(f"✅ 成功加载 {total_loaded} 条消息数据", 'INFO')
                 console_log(
                     f"✅ 群聊口径过滤：计入 {len(scoped_messages)} 条，"
                     f"排除大群他人消息 {group_analysis['excluded_other_messages']} 条", 'INFO'
                 )
-            
-            
-            # 2. 并发执行各项分析 (20%-80%)
-            self.progress_tracker.update(task_id, 20, "执行数据分析...")
+
+            # 2. 并发执行各项分析（66 → 92%，按任务工作量加权并含深度分析子进度）
             console_log("🔍 开始并发执行数据分析...", 'INFO')
-            analysis_results = self._perform_concurrent_analysis(scoped_messages, params, report_type, task_id)
+            analysis_results = self._perform_concurrent_analysis(
+                scoped_messages, params, report_type, task_id, progress=report)
             if group_analysis is not None:
                 analysis_results['group_analysis'] = group_analysis
                 if isinstance(analysis_results.get('basic_stats'), dict):
                     # 群会话数按报告期实际出现过的全部群数统计，与水群模块（大群+小群）保持一致
                     analysis_results['basic_stats']['group_sessions_count'] = group_analysis['total_groups']
             console_log("✅ 数据分析完成", 'INFO')
-            
-            # 3. 数据聚合和格式化 (80%)
-            self.progress_tracker.update(task_id, 80, "聚合分析结果...")
+
+            # 3. 数据聚合和格式化
+            report(93, "聚合分析结果...")
             console_log("🔄 正在聚合分析结果...", 'INFO')
             final_report = self._aggregate_results(analysis_results, report_type, params)
             console_log("✅ 结果聚合完成", 'INFO')
-            
-            # 4. AI增强分析（如果启用）(80%-90%)
+
+            # 4. AI增强分析（如果启用）
             if params.get('enable_ai', False):
-                self.progress_tracker.update(task_id, 85, "执行AI分析...")
+                report(95, "正在执行 AI 分析...")
                 console_log("🤖 启用AI分析，正在执行...", 'INFO')
                 ai_results = self._perform_ai_analysis(final_report.get('basic_stats', {}))
                 final_report['ai_analysis'] = ai_results
                 console_log("✅ AI分析完成", 'INFO')
-            
-            # 5. 保存报告 (90%-95%)
-            self.progress_tracker.update(task_id, 90, "保存报告数据...")
+
+            # 5. 保存报告
+            report(97, "正在保存报告数据...")
             console_log("💾 正在保存报告数据...", 'INFO')
             report_id = self._save_report(final_report, params)
             console_log(f"✅ 报告已保存，ID: {report_id}", 'INFO')
-            
-            # 6. 完成任务 (95%-100%)
-            self.progress_tracker.update(task_id, 95, "完成报告生成...")
-            self.progress_tracker.complete(task_id, report_id)
-            
-            # 写入详细日志
+
+            # 6. 写入详细日志后再标记完成，确保 100% 时全部工作已落盘
+            report(98, "正在写入详细日志...")
             try:
                 write_detailed_log(
                     task_id, report_type, params,
@@ -359,17 +402,224 @@ class UnifiedReportGenerator:
                 )
             except Exception as e:
                 logger.error(f"写入详细日志失败: {e}")
-            
+
+            self.progress_tracker.complete(task_id, report_id)
             console_log(f"🎉 报告生成完成！报告ID: {report_id}", 'INFO')
             logger.info(f"报告生成完成，报告ID: {report_id}")
-            
+
         except Exception as e:
             error_msg = f"❌ 分析流水线执行失败: {e}"
             console_log(error_msg, 'ERROR')
             logger.error(f"分析流水线执行失败: {e}", exc_info=True)
             self.progress_tracker.fail(task_id, str(e))
             raise
-    
+
+    def _load_personal_messages(self, params: Dict[str, Any], threshold: int = 80,
+                                progress=None):
+        """一次性完成消息读取、群聊口径统计与计入消息的字典构建。
+
+        与旧的 `_load_messages` + `_apply_group_scope` 结果完全一致，但做了三点提速：
+        1. 不 JOIN users（在 Python 侧按 users 映射剔除孤儿消息，等价于 INNER JOIN）；
+        2. 微信「是否本人发送」直接在 SQL 里用 instr 判定，不取回也不解析 raw_data；
+        3. 单次遍历累计所有群聊的水群统计，只为计入主统计的消息构建字典。
+
+        Args:
+            params: 报告参数（start_date / end_date）
+            threshold: 大群人数阈值（默认 80）
+            progress: 可选回调 progress(percent, message)，用于按真实阶段上报进度
+
+        Returns:
+            (scoped_messages, group_summary, platform_count, chat_type_count)
+        """
+        _p = progress or (lambda percent, message: None)
+        start_time = datetime.now()
+        console_log(f"📂 连接数据库: {self.db_path}", 'DEBUG')
+        conn = sqlite3.connect(self.db_path, timeout=30)
+        conn.execute('PRAGMA busy_timeout=30000')
+        configure_cache(conn, 262144)  # 年度全量加载，256MB 页缓存
+        conn.execute('PRAGMA temp_store=MEMORY')
+        conn.execute('PRAGMA mmap_size=1073741824')
+        cursor = conn.cursor()
+
+        # 用户映射（672 行）替代 JOIN，同时拿到真实姓名/昵称/标识符
+        users_map: Dict[Any, tuple] = {}
+        for uid, real_name, nickname, identifier in conn.execute(
+                'SELECT id, real_name, nickname, identifier FROM users'):
+            users_map[uid] = (real_name or '', nickname or '', identifier or '')
+
+        start_datetime = f"{params['start_date']} 00:00:00"
+        end_datetime = params['end_date']
+        total_count = cursor.execute(
+            'SELECT COUNT(*) FROM chat_messages cm JOIN users u ON cm.user_id = u.id '
+            "WHERE cm.timestamp >= ? AND cm.timestamp < date(?, '+1 day')",
+            (start_datetime, end_datetime),
+        ).fetchone()[0] or 0
+
+        _p(4, '正在识别本人账号与群成员信息...')
+        from analyzers.duo_report_generator import _self_sender_ids
+        own_ids = set(_self_sender_ids(conn))
+        member_map = self._load_wechat_group_member_counts()
+
+        _p(5, f"正在读取消息数据 0 / {total_count:,} 条")
+        query = f'''
+            SELECT cm.id, cm.user_id, cm.chat_type, cm.chat_name, cm.sender_id, cm.message,
+                   cm.timestamp, cm.message_type, cm.platform, {_WECHAT_SELF_SQL}
+            FROM chat_messages cm
+            WHERE cm.timestamp >= ? AND cm.timestamp < date(?, '+1 day')
+        '''
+        cursor.execute(query, (start_datetime, end_datetime))
+        rows = []
+        fetched = 0
+        last_pct = -1
+        while True:
+            chunk = cursor.fetchmany(_ROW_CHUNK)
+            if not chunk:
+                break
+            rows.extend(chunk)
+            fetched += len(chunk)
+            if total_count:
+                pct = 5 + int(41 * min(fetched, total_count) / total_count)
+                if pct != last_pct:
+                    last_pct = pct
+                    _p(pct, f"正在读取消息数据 {fetched:,} / {total_count:,} 条")
+        conn.close()
+
+        load_time = (datetime.now() - start_time).total_seconds()
+        console_log(f"📊 查询完成，获得 {len(rows)} 条原始记录 (耗时: {load_time:.2f}秒)", 'DEBUG')
+
+        # ---- 第一遍：判定本人、统计字数、累计群聊水群统计（不建字典） ----
+        n = len(rows)
+        is_self_flags = bytearray(n)
+        word_counts = array('I', [0]) * n
+        platform_count: Dict[str, int] = {}
+        chat_type_count: Dict[str, int] = {}
+        groups: Dict[Any, Dict[str, Any]] = {}
+        _p(47, "正在统计群聊口径（大小群判定、我的发言占比）...")
+        last_pct = 47
+        users_get = users_map.get
+        word_types = _WORD_TYPES
+        p_sub = _P_SUB_RE.sub
+        for i in range(n):
+            row = rows[i]
+            uid = row[1]
+            info = users_get(uid)
+            if info is None:
+                continue  # 孤儿消息：旧实现 INNER JOIN users 时被剔除
+            chat_type = row[2]
+            platform = row[8] or 'unknown'
+            message_type = row[7] or 'text'
+            wx_self = row[9]
+            if wx_self is not None:
+                is_self = wx_self == 1
+            else:
+                sid = (row[4] or '').strip().lower()
+                is_self = sid in ('self', 'me', '我') or (not sid and platform != 'wechat')
+            if not is_self and platform == 'qq' and str(row[4]) in own_ids:
+                is_self = True
+            text = row[5]
+            if message_type in word_types and text is not None:
+                if not isinstance(text, str):
+                    text = str(text)
+                if 'p[' in text:
+                    text = p_sub('', text)
+                wc = len(text.strip())
+            else:
+                wc = 0
+            if is_self:
+                is_self_flags[i] = 1
+            word_counts[i] = wc
+            platform_count[platform] = platform_count.get(platform, 0) + 1
+            chat_type_count[chat_type] = chat_type_count.get(chat_type, 0) + 1
+            if chat_type == 'group':
+                ts = row[6] or ''
+                date = ts[:10]
+                g = groups.get(uid)
+                if g is None:
+                    friend_name = info[0] or info[1] or '未知用户'
+                    raw_name = str(row[3] or friend_name or '未知群聊').strip() or '未知群聊'
+                    ident = info[2].strip()
+                    g = {
+                        'user_id': uid, 'group_name': raw_name, 'identifier': ident,
+                        'platform': platform,
+                        'db_member_count': int(member_map.get(ident) or 0),
+                        'speakers': set(), 'total_messages': 0, 'total_words': 0,
+                        'my_messages': 0, 'my_words': 0,
+                        'dates': set(), 'my_dates': set(), 'daily_my': Counter(), 'hourly_my': Counter()
+                    }
+                    groups[uid] = g
+                sender = (row[4] or '').strip()
+                if sender:
+                    g['speakers'].add(sender)
+                g['total_messages'] += 1
+                g['total_words'] += wc
+                if date:
+                    g['dates'].add(date)
+                if is_self:
+                    g['my_messages'] += 1
+                    g['my_words'] += wc
+                    if date:
+                        g['my_dates'].add(date)
+                        g['daily_my'][date] += 1
+                    if len(ts) >= 13 and ts[11:13].isdigit():
+                        g['hourly_my'][int(ts[11:13])] += 1
+            if (i & 0xFFFF) == 0xFFFF and n:
+                pct = 47 + int(8 * (i + 1) / n)
+                if pct != last_pct:
+                    last_pct = pct
+                    _p(pct, "正在统计群聊口径（大小群判定、我的发言占比）...")
+
+        self._compute_group_sizes(groups, member_map, threshold)
+        large_ids = {uid for uid, g in groups.items() if g['is_large']}
+        console_log(f"📈 平台分布: {platform_count}", 'INFO')
+        console_log(f"💬 聊天类型分布: {chat_type_count}", 'INFO')
+
+        # ---- 第二遍：只为计入主统计的消息构建字典 ----
+        _p(56, "正在整理计入统计的消息...")
+        scoped: List[Dict[str, Any]] = []
+        excluded_other = 0
+        my_private_self = 0
+        last_pct = 56
+        for i in range(n):
+            row = rows[i]
+            uid = row[1]
+            info = users_map.get(uid)
+            if info is None:
+                continue
+            chat_type = row[2]
+            is_self = is_self_flags[i] == 1
+            if chat_type == 'group' and not is_self and uid in large_ids:
+                excluded_other += 1
+                continue
+            scoped.append({
+                'id': row[0],
+                'user_id': uid,
+                'chat_type': chat_type,
+                'chat_name': row[3],
+                'sender_id': row[4],
+                'message': row[5],
+                'timestamp': row[6],
+                'message_type': row[7] or 'text',
+                'platform': row[8] or 'unknown',
+                'friend_name': info[0] or info[1] or '未知用户',
+                'identifier': info[2],
+                'avatar_url': f'/api/users/{uid}/avatar',
+                'word_count': word_counts[i],
+                '_is_self': is_self,
+            })
+            if chat_type == 'private' and is_self:
+                my_private_self += 1
+            if (i & 0xFFFF) == 0xFFFF and n:
+                pct = 56 + int(10 * (i + 1) / n)
+                if pct != last_pct:
+                    last_pct = pct
+                    _p(pct, f"正在整理计入统计的消息 {len(scoped):,} 条...")
+
+        group_summary = self._summarize_group_scope(
+            groups, threshold, my_private_self, excluded_other, large_ids, len(scoped))
+        logger.info(f"加载了 {len(scoped) + excluded_other} 条消息数据 (耗时: {load_time:.2f}秒)")
+        _p(66, f"消息整理完成，共计入 {len(scoped):,} 条，开始数据分析...")
+        return scoped, group_summary, platform_count, chat_type_count
+
     def _load_messages(self, params: Dict[str, Any]) -> List[Dict[str, Any]]:
         """
         加载符合条件的消息数据
@@ -482,32 +732,47 @@ class UnifiedReportGenerator:
     def _perform_concurrent_analysis(self, messages: List[Dict[str, Any]],
                                    params: Dict[str, Any],
                                    report_type: str,
-                                   task_id: Optional[str] = None) -> Dict[str, Any]:
-        """
-        并发执行各项分析。
+                                   task_id: Optional[str] = None,
+                                   progress=None) -> Dict[str, Any]:
+        """并发执行各项分析，并按任务工作量加权上报真实进度（含深度分析子进度）。
 
         使用本次任务私有的线程池，而不是向全局报告线程池嵌套提交子任务，
         避免多个报告任务同时执行时互相占满 4 个线程导致排队/饥饿。
         """
         console_log("🔄 启动并发分析任务...", 'INFO')
+        base_pct, span_pct, total_weight = 66, 26, 50.0
+        # 权重按各任务典型耗时（基础 0.5s / 时间 0.7s / 社交 0.2s / 深度 3.6s）估算，
+        # 使完成时的百分比与已消耗的真实工作量对应。
+        deep_weight = 36.0
+        done_other_weight = 14.0
+
+        deep_progress = None
+        if progress is not None:
+            def deep_progress(frac, message=None):
+                frac = min(max(float(frac), 0.0), 1.0)
+                pct = base_pct + int(round(span_pct * (done_other_weight + deep_weight * frac) / total_weight))
+                progress(pct, message or "正在提取词云与高频词...")
+
         analysis_tasks = [
-            ('basic_stats', "基础统计分析", self._analyze_basic_stats, (messages, params)),
-            ('time_distribution', "时间分布分析", self._analyze_time_distribution, (messages, params)),
-            ('social_relations', "社交关系分析", self._analyze_social_relations, (messages, params, report_type)),
-            ('deep_statistics', "深度统计分析", self._analyze_deep_statistics, (messages, params)),
+            ('basic_stats', "基础统计分析", self._analyze_basic_stats, (messages, params), 5.0),
+            ('time_distribution', "时间分布分析", self._analyze_time_distribution, (messages, params), 7.0),
+            ('social_relations', "社交关系分析", self._analyze_social_relations, (messages, params, report_type), 2.0),
+            ('deep_statistics', "深度统计分析", self._analyze_deep_statistics,
+             (messages, params, deep_progress), deep_weight),
         ]
         total_tasks = len(analysis_tasks)
         combined_results: Dict[str, Any] = {}
         completed_tasks = 0
+        done_weight = 0.0
 
         with ThreadPoolExecutor(max_workers=total_tasks, thread_name_prefix='ReportAnalyze') as executor:
             future_map = {}
-            for key, task_name, func, args in analysis_tasks:
+            for key, task_name, func, args, weight in analysis_tasks:
                 console_log(f"📋 提交分析任务: {task_name}", 'DEBUG')
-                future_map[executor.submit(func, *args)] = (key, task_name)
+                future_map[executor.submit(func, *args)] = (key, task_name, weight)
 
             for future in as_completed(future_map):
-                key, task_name = future_map[future]
+                key, task_name, weight = future_map[future]
                 completed_tasks += 1
                 try:
                     result = future.result(timeout=300)  # 5分钟超时
@@ -520,9 +785,10 @@ class UnifiedReportGenerator:
                     console_log(error_msg, 'ERROR')
                     logger.error(f"分析任务 {task_name} 失败: {e}")
                     raise
-                if task_id:
-                    progress = 20 + int(60 * completed_tasks / total_tasks)
-                    self.progress_tracker.update(task_id, progress, f"分析中: {task_name} 完成")
+                done_weight += weight
+                if progress is not None:
+                    pct = base_pct + int(round(span_pct * min(done_weight, total_weight) / total_weight))
+                    progress(pct, f"数据分析中：{task_name} 已完成（{completed_tasks}/{total_tasks}）")
 
         console_log(f"🎯 并发分析完成: {completed_tasks}/{total_tasks} 个任务已返回", 'INFO')
         return combined_results
@@ -596,25 +862,8 @@ class UnifiedReportGenerator:
                 if len(ts) >= 13 and ts[11:13].isdigit():
                     g['hourly_my'][int(ts[11:13])] += 1
 
-        global_daily_my = Counter()
-        global_hourly_my = Counter()
-        all_my_dates = set()
-        large_ids = set()
-        for uid, g in groups.items():
-            sp_cnt = len(g['speakers'])
-            db_cnt = g['db_member_count']
-            size = max(db_cnt, sp_cnt)
-            g['member_count'] = size
-            g['size_estimated'] = db_cnt < sp_cnt
-            g['size_label'] = f"{'约' if g['size_estimated'] else ''}{size}人"
-            g['is_large'] = size > threshold
-            g['my_share_pct'] = round(g['my_messages'] / max(1, g['total_messages']) * 100, 2)
-            g['my_active_days'] = len(g['my_dates'])
-            if g['is_large']:
-                large_ids.add(uid)
-            global_daily_my.update(g['daily_my'])
-            global_hourly_my.update(g['hourly_my'])
-            all_my_dates |= g['my_dates']
+        self._compute_group_sizes(groups, member_map, threshold)
+        large_ids = {uid for uid, g in groups.items() if g['is_large']}
 
         scoped = []
         excluded_other = 0
@@ -624,6 +873,35 @@ class UnifiedReportGenerator:
                 excluded_other += 1
                 continue
             scoped.append(msg)
+
+        my_private_self = sum(1 for m in scoped if m.get('chat_type') == 'private' and m.get('_is_self'))
+        summary = self._summarize_group_scope(
+            groups, threshold, my_private_self, excluded_other, large_ids, len(scoped))
+        return scoped, summary
+
+    def _compute_group_sizes(self, groups, member_map, threshold: int = 80):
+        """按快照成员数与期内发言人数确定群规模（大/小群），并计算我在群内的发言占比。"""
+        for g in groups.values():
+            sp_cnt = len(g['speakers'])
+            db_cnt = g['db_member_count']
+            size = max(db_cnt, sp_cnt)
+            g['member_count'] = size
+            g['size_estimated'] = db_cnt < sp_cnt
+            g['size_label'] = f"{'约' if g['size_estimated'] else ''}{size}人"
+            g['is_large'] = size > threshold
+            g['my_share_pct'] = round(g['my_messages'] / max(1, g['total_messages']) * 100, 2)
+            g['my_active_days'] = len(g['my_dates'])
+
+    def _summarize_group_scope(self, groups, threshold: int, my_private_self: int,
+                               excluded_other: int, large_ids, counted_total: int):
+        """由群聊聚合结果生成“水群统计”汇总（不修改 groups，也不过滤消息）。"""
+        global_daily_my = Counter()
+        global_hourly_my = Counter()
+        all_my_dates = set()
+        for g in groups.values():
+            global_daily_my.update(g['daily_my'])
+            global_hourly_my.update(g['hourly_my'])
+            all_my_dates |= g['my_dates']
 
         def row_of(g):
             return {
@@ -655,7 +933,6 @@ class UnifiedReportGenerator:
         my_group_words_all = sum(g['my_words'] for g in g_list)
         my_group_in_large = sum(g['my_messages'] for g in g_list if g['is_large'])
         my_group_in_small = my_group_all - my_group_in_large
-        my_private_self = sum(1 for m in scoped if m.get('chat_type') == 'private' and m.get('_is_self'))
         my_total_all = my_private_self + my_group_all
         water_ratio = round(my_group_all / max(1, my_total_all) * 100, 1)
         peak_day_item = global_daily_my.most_common(1)[0] if global_daily_my else (None, 0)
@@ -669,7 +946,7 @@ class UnifiedReportGenerator:
             'large_group_count': len(large_ids),
             'small_group_count': len(g_list) - len(large_ids),
             'excluded_other_messages': excluded_other,
-            'counted_total_messages': len(scoped),
+            'counted_total_messages': counted_total,
             'all_group_messages': sum(g['total_messages'] for g in g_list),
             'my_group_messages': my_group_all,
             'my_group_words': my_group_words_all,
@@ -697,7 +974,7 @@ class UnifiedReportGenerator:
                 for i, g in enumerate(all_heat_groups)
             ]
         }
-        return scoped, summary
+        return summary
 
     def _analyze_basic_stats(self, messages: List[Dict[str, Any]], params: Dict[str, Any]) -> Dict[str, Any]:
         """分析基础统计信息（输入已按群聊规则过滤后的消息）"""
@@ -1001,12 +1278,7 @@ class UnifiedReportGenerator:
     
     def _message_word_count(self, message: Any, message_type: str = 'text') -> int:
         """文本字数统计：统计 text/reply/forward，reply 去除引用片段。"""
-        if message is None or message_type not in ('text', 'reply', 'forward'):
-            return 0
-        s = str(message)
-        if 'p[' in s:
-            s = re.sub(r'p\[.*?\]', '', s)
-        return len(s.strip())
+        return _count_words(message, message_type)
 
     def _is_self_message(self, msg: Dict[str, Any], raw_data: Any = None) -> bool:
         """判断是否本人发送：微信优先使用 raw_data.isSend，其他平台再按 sender_id 约定判断。
@@ -1093,39 +1365,53 @@ class UnifiedReportGenerator:
                         counter[word] += 1
             return [{'word': word, 'weight': count, 'frequency': count, 'count': count} for word, count in counter.most_common(limit)]
 
-    def _analyze_deep_statistics(self, messages: List[Dict[str, Any]], params: Dict[str, Any]) -> Dict[str, Any]:
-        """参考旧版报告并补充更全面的高级统计（单遍扫描 + 一次分词多组词云）。"""
+    def _analyze_deep_statistics(self, messages: List[Dict[str, Any]], params: Dict[str, Any],
+                                 progress_cb=None) -> Dict[str, Any]:
+        """参考旧版报告并补充更全面的高级统计（单遍扫描 + 一次分词多组词云）。
+
+        progress_cb: 可选回调 progress_cb(fraction(0~1), message)，用于上报词云/统计子进度。
+        """
+        def _sub(frac, message=None):
+            if progress_cb is not None:
+                progress_cb(frac, message)
         try:
             friend_timelines = defaultdict(list)
             daily_best = defaultdict(Counter)
             monthly_best = defaultdict(Counter)
             hourly_best = {hour: Counter() for hour in range(24)}
             active_dates = set()
-            text_messages = []
             keyword_items = []
             length_all = []
             length_sent = []
             length_received = []
             is_self_message = self._is_self_message
             safe_datetime = self._safe_datetime
+            tags_sent = ('all', 'sent')
+            tags_received = ('all', 'received')
+            longest_heap = []  # (word_count, -序号, msg)，保留字数最多的 10 条，避免对 30 万条消息整体排序
+            seq = 0
 
             for msg in messages:
-                is_self = is_self_message(msg)
+                is_self = msg.get('_is_self')
+                if is_self is None:
+                    is_self = is_self_message(msg)
                 chat_type = msg.get('chat_type')
                 msg_type = msg.get('message_type')
                 if msg_type in ('text', 'reply'):
-                    text_messages.append(msg)
                     wc = msg.get('word_count', 0)
                     length_all.append(wc)
-                    tags = ['all']
                     if is_self:
-                        tags.append('sent')
                         length_sent.append(wc)
+                        keyword_items.append((msg.get('message') or '', tags_sent))
                     else:
                         # messages 已按群聊规则预过滤：包含私聊对方与 ≤80 人小群的他人消息
-                        tags.append('received')
                         length_received.append(wc)
-                    keyword_items.append((msg.get('message') or '', tags))
+                        keyword_items.append((msg.get('message') or '', tags_received))
+                    if len(longest_heap) < 10:
+                        heapq.heappush(longest_heap, (wc, -seq, msg))
+                    elif wc > longest_heap[0][0]:
+                        heapq.heapreplace(longest_heap, (wc, -seq, msg))
+                    seq += 1
                 if chat_type != 'private':
                     continue
                 friend = msg.get('friend_name') or '未知用户'
@@ -1148,16 +1434,21 @@ class UnifiedReportGenerator:
             for rows in friend_timelines.values():
                 rows.sort(key=lambda item: item[0] or '')
 
+            _sub(0.06, "正在清洗文本并抽取高频词...")
             # 一次清洗 + 一次分词同时得到 全部 / 我发送 / 我接收 三组词云
+            def kw_progress(frac, message=None):
+                _sub(0.10 + 0.86 * min(max(float(frac), 0.0), 1.0), message or "正在分词提取词云...")
             try:
                 from analyzers.keyword_utils import extract_keywords_for_groups
-                keyword_groups = extract_keywords_for_groups(keyword_items, limit=50)
+                keyword_groups = extract_keywords_for_groups(keyword_items, limit=50, on_progress=kw_progress)
             except Exception as exc:
                 logger.warning(f"多组关键词抽取降级: {exc}")
                 keyword_groups = {}
                 for tag in ('all', 'sent', 'received'):
                     sub_texts = [str(text or '') for text, tags in keyword_items if tag in tags]
                     keyword_groups[tag] = self._extract_keywords(sub_texts, 50)
+            _sub(0.98, "正在整理词云结果...")
+            longest_rows = sorted(longest_heap, key=lambda item: (-item[0], -item[1]))
 
             return {
                 'message_length': {
@@ -1166,7 +1457,7 @@ class UnifiedReportGenerator:
                     'received': self._length_stats(length_received),
                     'longest_messages': [
                         {'friend_name': msg.get('friend_name'), 'timestamp': msg.get('timestamp'), 'word_count': msg.get('word_count', 0), 'message': str(msg.get('message') or '')[:160]}
-                        for msg in sorted(text_messages, key=lambda item: item.get('word_count', 0), reverse=True)[:10]
+                        for _wc, _neg, msg in longest_rows
                     ]
                 },
                 'best_friends': {
