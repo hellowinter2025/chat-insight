@@ -20,10 +20,9 @@ _SYSTEM_CONTACT_KEYWORDS = (
 
 
 def _self_sender_ids(conn) -> tuple:
-    path = conn.execute("PRAGMA database_list").fetchone()[2]
-    if not path:
-        return _load_self_ids(conn)
-    return _SELF_SENDER_CACHE.get('senders', 300, lambda: _load_self_ids(conn), path)
+    # 只按时间缓存：本人 QQ 号来自 chat_messages / users，报告写入同一个 SQLite 文件
+    # 会推进 data_version，若跟随它失效则每次生成报告都要重扫 300 万次 json_extract（约 3 秒）。
+    return _SELF_SENDER_CACHE.get('senders', 300, lambda: _load_self_ids(conn))
 
 
 def _load_self_ids(conn):

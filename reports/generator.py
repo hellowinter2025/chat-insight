@@ -385,7 +385,7 @@ class UnifiedReportGenerator:
             console_log(f"📂 连接数据库: {self.db_path}", 'DEBUG')
             conn = sqlite3.connect(self.db_path, timeout=30)
             conn.execute('PRAGMA busy_timeout=30000')
-            configure_cache(conn)
+            configure_cache(conn, 262144)  # 年度全量加载，256MB 页缓存（重写前默认值）
             conn.execute('PRAGMA temp_store=MEMORY')
             conn.execute('PRAGMA mmap_size=1073741824')
             cursor = conn.cursor()

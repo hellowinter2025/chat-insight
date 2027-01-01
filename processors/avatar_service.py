@@ -545,7 +545,8 @@ _DIR_TTL = 60.0
 def _load_avatar_directory() -> Dict[str, Any]:
     """构建 user_id / 昵称 / 群聊名 -> 用户头像目录索引（60 秒内存缓存）。"""
     path = _db_path()
-    return _dir_cache.get('avatars', _DIR_TTL, lambda: _build_avatar_directory(path), path)
+    # 纯时间缓存：报告等表的写入不应让头像目录失效（重建一次约 1.4 秒）。
+    return _dir_cache.get('avatars', _DIR_TTL, lambda: _build_avatar_directory(path))
 
 
 def _build_avatar_directory(path):
