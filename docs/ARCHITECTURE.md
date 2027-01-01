@@ -228,7 +228,7 @@ ChatInsight/
    - `core.database.init_db()`：建表、补列、重建/创建索引、设置 WAL 等 PRAGMA（幂等，进程内仅执行一次）。
    - 启动两个 **daemon 预热线程**（不阻塞首屏）：
      - 5 秒后：`backfill_user_avatar_urls()` + `prewarm_avatar_cache(workers=8)`；
-     - 3 秒后：`warmup_keyword_pool()` 预热 jieba 分词进程池。
+     - 3 秒后：`warmup_self_sender_ids()`（首次扫描 QQ 私聊 `json_extract` 约 3s）、`warmup_scan_pool()`（12 进程消息扫描池）、`warmup_keyword_pool()`（jieba 分词池）依次预热；桌面桥接进程 `desktop_server.py` 也做同样的预热。
 4. `app.run(host, port, debug, threaded=True)` 启动 Flask 开发服务器（默认 `127.0.0.1:5000`）。
 
 **单实例约束**　网页版启动前先以 `logs/chatinsight_<port>.lock`（写入持有者 PID）获取排他锁，并检查端口：若已有存活的 Chat Insight 实例占用同一端口则直接打开其页面并以 0 退出；若端口被其它程序占用则报错退出；旧版本实例（无锁文件）通过探测 `/api/integrations/status` 识别。桌面端由 `desktop/App.xaml.cs` 持有 `Local\ChatInsight.Desktop.SingleInstance` 命名互斥量，重复启动时唤醒并前置已有主窗口后退出，从而保证前台窗口与它的私有 `desktop_server.py` 桥接进程都只有一个；`--render` 无界面渲染进程不参与该互斥量，可按需并发。

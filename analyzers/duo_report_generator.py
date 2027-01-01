@@ -25,6 +25,20 @@ def _self_sender_ids(conn) -> tuple:
     return _SELF_SENDER_CACHE.get('senders', 300, lambda: _load_self_ids(conn))
 
 
+def warmup_self_sender_ids(db_path: Optional[str] = None) -> bool:
+    """预热本人 QQ 号集合缓存（首次需扫描 QQ 私聊的 json_extract，约 3 秒），放到启动后台线程避免首份报告等待。"""
+    try:
+        path = db_path or config.get('database.path', 'chat_analyzer.db')
+        conn = sqlite3.connect(path, timeout=30)
+        try:
+            _self_sender_ids(conn)
+        finally:
+            conn.close()
+        return True
+    except Exception:
+        return False
+
+
 def _load_self_ids(conn):
     ids = {'self'}
     for (ident,) in conn.execute("SELECT identifier FROM users WHERE platform = 'self'").fetchall():

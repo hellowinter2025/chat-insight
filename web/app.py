@@ -78,9 +78,11 @@ def _warm_avatar_cache_in_background():
 
 
 def _warm_runtime_caches():
-    """启动后预热关键词分词进程池与消息扫描进程池（延迟后台执行，避免和首屏请求抢 CPU）。"""
+    """启动后预热本人 QQ 号缓存、消息扫描进程池与关键词分词进程池（延迟后台执行，避免和首屏请求抢 CPU）。"""
     try:
         time.sleep(3)
+        from analyzers.duo_report_generator import warmup_self_sender_ids
+        warmup_self_sender_ids()
         from utils.message_scan import warmup_scan_pool
         warmup_scan_pool()
         from analyzers.keyword_utils import warmup_keyword_pool

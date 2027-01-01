@@ -24,7 +24,7 @@
 
 | 责任 | 主要文件 | 边界与取舍 |
 |---|---|---|
-| 启动 | `main.py`、`cli.py`、`desktop_server.py` | 浏览器、命令行和桌面共用 Python 业务。桌面创建独立子进程，随机本机端口和会话头，父进程关闭标准输入后停止服务。CLI 在导入全局管理器之前确定数据库。 |
+| 启动 | `main.py`、`cli.py`、`desktop_server.py` | 浏览器、命令行和桌面共用 Python 业务。桌面创建独立子进程，随机本机端口和会话头，宿主进程（`--parent-pid`）退出后桥接服务自动停止；桥接进程**不读 stdin**——Windows 上任一线程阻塞在 stdin 读取都会让 multiprocessing spawn 出来的扫描/分词子进程无法启动，导致桌面端生成报告卡死。CLI 在导入全局管理器之前确定数据库。 |
 | 原生交互 | `desktop/MainWindow.xaml`、`Backend.cs`、`Reports.cs`、`DataPages.cs` | 窗口、导航与报告容器，HTTP 和任务轮询，报告与统计页，导入导出及维护页。独立进程避免向桌面引入第二套 SQLite 读写实现。 |
 | 接入 | `parsers/`、`processors/` | 解析 QCE、Moect 文件或从第三方本机服务同步。修复了 QQ 私聊调用未定义函数，以及 manifest 被跳过、分块丢失会话上下文的问题。 |
 | 统计与报告 | `analyzers/`、`reports/generator.py`、`reports/storage.py` | 个人异步任务，双人和群聊使用专用生成器。三类结果统一写入 reports。修复个人统计把对方账号当作本人、日期末秒漏计和配置错库。旧报告是生成时的快照，重新生成才会反映修复。 |

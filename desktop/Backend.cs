@@ -47,6 +47,8 @@ internal sealed class Backend : IDisposable
         start.ArgumentList.Add("-X");
         start.ArgumentList.Add("utf8");
         start.ArgumentList.Add(Path.Combine(dir.FullName, "desktop_server.py"));
+        start.ArgumentList.Add("--parent-pid");
+        start.ArgumentList.Add(Environment.ProcessId.ToString());
         if (database != null)
         {
             start.ArgumentList.Add("--db");
