@@ -242,8 +242,8 @@ ChatInsight/
 | `journal_mode` | `WAL` | 读写并发，页面查询不被同步写阻塞 |
 | `synchronous` | `NORMAL` | 兼顾性能与安全 |
 | `busy_timeout` | 30000 ms | 长事务/批量写入时等待而非报错 |
-| `cache_size` | 默认 `-16384`（16 MiB） | 通过 database.cache_kib 调整主要读写连接的建议页缓存 |
-| `mmap_size` | 1 GiB | 加速只读扫描 |
+| `cache_size` | 默认 `-16384`（16 MiB）；报告读取按内存自适应 128 MiB ~ 1 GiB | 通过 database.cache_kib 调整主要读写连接的建议页缓存 |
+| `mmap_size` | 默认 1 GiB；报告读取按内存自适应 512 MiB ~ 2 GiB | 加速只读扫描 |
 | `temp_store` | `MEMORY` | 临时表/排序走内存 |
 | `wal_autocheckpoint` | 20000 页 | 控制 WAL 体积 |
 
@@ -468,9 +468,9 @@ flowchart LR
 - **阶段**（括号内为 `ProgressTracker` 上报的进度区间，均带真实计数/阶段文案）：
   1. 校验参数 → `ProgressTracker` 建任务（0–1%）；
   2. 读取本人标识与群成员快照（4%）；
-  3. `_load_personal_messages` 读取消息（5–44%，按 `fetchmany(65536)` 实时上报 `已读取 / 总数`）：不 JOIN `users`、不取 `raw_data`，微信「是否本人发送」在 SQL 内用 `instr` 判定（与 Python 规则逐条核对 0 差异）；
+  3. `_load_personal_messages` 读取消息（5–44%，按 `fetchmany(65536)` 实时上报 `已读取 / 总数`）：不 JOIN `users`、不取 `raw_data`，微信「是否本人发送」在 SQL 内用 `instr` 判定（与 Python 规则逐条核对 0 差异）；报告连接按物理内存自适应放大 SQLite 页缓存/mmap（≥24GB 时 1GB / 2GB），时间跨度覆盖 `sqlite_stat1` 估算行数一半以上时改用 `NOT INDEXED` 全表顺序扫描（年度报告读取约省 1.5s）；
   4. **群聊口径**（47–56%）：自己在群里发的消息**全部计入**；他人发送的消息：群成员数 ≤ 80 的小群计入，> 80 大群不计入总览与曲线；同时累计 `group_analysis` 水群统计（水群条数、大群/小群分布等）；
-  5. 整理计入统计的消息为字典（56–66%，带已整理条数）；
+  5. 整理计入统计的消息为字典（56–66%，带已整理条数）；全表扫描结果按 `timestamp` 稳定排序，保证词云抽样位置与并列项选取可复现；
   6. 并发执行各项分析（66–92%）：基础统计、时间分布、社交关系（好友排行、月度挚友、回复比、平均回复时长、连续聊天天数、最长连发等）、深度统计（含词云清洗/分词，按分片上报子进度）；完成进度按各任务耗时权重加权；
   7. `_aggregate_results` 汇总为报告 JSON，写入 `reports` 表，`complete(task_id, report_id)`（92–100%）。
 - **进度语义**：`ProgressTracker.update` 保证百分比只增不减（取 `max(当前, 新值)` 并钳制在 0–100），任务进入 `completed/failed/cancelled` 终态后拒绝任何后续覆盖，前端不会出现进度倒退或“完成后又回到处理中”。
@@ -550,7 +550,7 @@ flowchart LR
 - `analyzers/keyword_utils.py`：
   - `clean_message_for_keywords`（实现位于 `utils/text_clean.py`，供子进程复用）：去 URL、表情符号、@、纯数字、标点等噪声；
   - `extract_keywords_from_texts` / `count_keywords_from_texts` / `extract_keywords_for_groups`（支持 `on_progress(fraction, message)` 进度回调）；
-  - 大文本走 `_clean_tokenize_parallel`：按总字符数均衡切分 ≤ `_KW_WORKERS` 个分片，子进程内一次完成「清洗 → 抽样 → 分词 → 统计」，父进程合并计数并回调分片进度；单进程/小数据自动回退；
+  - 大文本走 `_clean_tokenize_parallel`：按总字符数均衡切分 ≤ `_KW_WORKERS` 个分片，子进程内一次完成「清洗 → 抽样 → 分词 → 统计」，父进程合并计数并回调分片进度；单进程/小数据自动回退；`_KW_WORKERS = min(12, max(2, cpu_count))`（16 逻辑核用 12 个分词进程，留 4 个给主进程/分析线程/系统，峰值约 12 核占用）；
   - `clean_keyword_list` / `clean_report_wordclouds`：过滤无意义词与历史脏词；
   - `warmup_keyword_pool`：启动预热。
 - `utils/keyword_worker.py`：仅依赖标准库 + jieba 的子进程 Worker，主进程通过常驻 `ProcessPoolExecutor` 分发「清洗 + 分词」分片，避免 GIL 阻塞 Flask 请求；文本超约 100 万字符时按字符位置确定性均匀抽样统计。
@@ -800,8 +800,10 @@ AI 配置保存在 `ai_config.json`（`api_key` / `model` / `base_url`），同�
 | 长图分段（5 张） | 单张高度可控，适合微信发送与预览 |
 | 报告读取不 JOIN `users`、不取 `raw_data`，微信本人判定下推 SQL（`instr`） | 年度个人报告 142 万行读取由 ~10s 降到 ~5.5s，且不解析 39 万条 `raw_data` |
 | 读取 + 群聊口径 + 字典构建合并为 `_load_personal_messages` 单流程 | 省去旧 `_load_messages` + `_apply_group_scope` 的重复遍历（约省 3s） |
-| 词云「清洗 + 分词」分片并行（常驻进程池） | 8 核下深度统计从 ~6.6s 降到 ~4.5s，词云质量与串行基本一致 |
-| 本人标识 `_self_sender_ids`、头像目录按时间缓存（300s / 60s） | 避免每次生成报告重复扫描百万行或断言 `data_version` 失效 |
+| 报告连接自适应大页缓存 + mmap（32GB 机器 1GB / 2GB）+ 大跨度 `NOT INDEXED` 全表扫描 + 仅统计本人消息日期 | 年度读取再省 ~1.5s；群聊全量消息不再做 `ts[:10]` 切片与日期集合写入 |
+| 词云「清洗 + 分词」分片并行（常驻进程池，16 逻辑核用 12 进程） | 8 核下深度统计从 ~6.6s 降到 ~4.5s；12 进程较 8 进程词云阶段再降 ~0.9s（top 词 50 个中 48~50 个一致） |
+| 头像目录按 `users` 表签名缓存（TTL 600s）而非 60s 纯时间缓存 | 报告聚合阶段头像目录只在用户表变化后重建（一次约 1s），不再每次空闲 60s 后重复重建 |
+| 本人标识 `_self_sender_ids` 纯时间缓存 300s | 避免每次生成报告重复扫描百万行或断言 `data_version` 失效 |
 | 内存上限：最长消息 Top10 用 `heapq` 代替全量排序 | 避免对 32 万条消息排序 |
 | 报告生成全链路真实进度（个人 / 双人 / 群聊统一走 `ProgressTracker` + 前端轮询） | 消除假定时器造成的进度跳变、倒退与“卡在 90%” |
 

@@ -539,21 +539,36 @@ def prewarm_avatar_cache(workers: int = 8) -> Dict[str, int]:
 # ---------------- 报告头像归一化（兼容新报告与历史旧报告） ----------------
 
 _dir_cache = QueryCache(capacity=1)
-_DIR_TTL = 60.0
+_DIR_TTL = 600.0
+
+
+def _avatar_users_signature(path: str) -> Optional[str]:
+    """用户表轻量签名：用户增删改（改名/新联系人）时让头像目录失效，无需按时间反复重建。"""
+    try:
+        conn = sqlite3.connect(f'file:{Path(path).as_posix()}?mode=ro', uri=True, timeout=3)
+        try:
+            rows = conn.execute('SELECT id, real_name, nickname FROM users ORDER BY id').fetchall()
+        finally:
+            conn.close()
+        return hashlib.sha1(repr(rows).encode('utf-8')).hexdigest()
+    except Exception:
+        return None
 
 
 def _load_avatar_directory() -> Dict[str, Any]:
-    """构建 user_id / 昵称 / 群聊名 -> 用户头像目录索引（60 秒内存缓存）。"""
+    """构建 user_id / 昵称 / 群聊名 -> 用户头像目录索引（按用户表签名缓存，最长 10 分钟）。"""
     path = _db_path()
-    # 纯时间缓存：报告等表的写入不应让头像目录失效（重建一次约 1.4 秒）。
-    return _dir_cache.get('avatars', _DIR_TTL, lambda: _build_avatar_directory(path))
+    # 按 users 签名缓存：报告等表的写入不会失效；用户表变化或超过 TTL 才重建。
+    sig = _avatar_users_signature(path)
+    key = f'avatars:{sig}' if sig else 'avatars'
+    return _dir_cache.get(key, _DIR_TTL, lambda: _build_avatar_directory(path))
 
 
 def _build_avatar_directory(path):
     conn = sqlite3.connect(f'file:{Path(path).as_posix()}?mode=ro', uri=True, timeout=10)
     try:
-        conn.execute('PRAGMA mmap_size=1073741824')
-        configure_cache(conn)
+        conn.execute('PRAGMA mmap_size=2147483648')
+        configure_cache(conn, 262144)
     except sqlite3.Error:
         pass
     by_id: Dict[int, Dict[str, Any]] = {}

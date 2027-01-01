@@ -51,6 +51,20 @@ _P_SUB_RE = re.compile(r'p\[.*?\]')
 _ROW_CHUNK = 65536
 
 
+def _report_sqlite_tuning():
+    """按本机物理内存选择报告读取用的 SQLite 页缓存与 mmap 窗口（内存充裕才放开用）。"""
+    try:
+        import psutil
+        total_gb = psutil.virtual_memory().total / (1024 ** 3)
+    except Exception:
+        total_gb = 8.0
+    if total_gb >= 24:
+        return 1048576, 2147483648  # 1GB cache / 2GB mmap
+    if total_gb >= 12:
+        return 524288, 1073741824
+    return 131072, 536870912
+
+
 def _count_words(message, message_type: str) -> int:
     """文本字数统计：只统计 text/reply/forward，reply 去掉 p[...] 片段（与 _message_word_count 一致）。"""
     if message is None or message_type not in _WORD_TYPES:
@@ -436,9 +450,11 @@ class UnifiedReportGenerator:
         console_log(f"📂 连接数据库: {self.db_path}", 'DEBUG')
         conn = sqlite3.connect(self.db_path, timeout=30)
         conn.execute('PRAGMA busy_timeout=30000')
-        configure_cache(conn, 262144)  # 年度全量加载，256MB 页缓存
+        # 内存充裕时给年度全量读取更大的页缓存与 mmap 窗口，减少重复读盘/页拷贝
+        cache_kib, mmap_bytes = _report_sqlite_tuning()
+        configure_cache(conn, cache_kib)
         conn.execute('PRAGMA temp_store=MEMORY')
-        conn.execute('PRAGMA mmap_size=1073741824')
+        conn.execute(f'PRAGMA mmap_size={mmap_bytes}')
         cursor = conn.cursor()
 
         # 用户映射（672 行）替代 JOIN，同时拿到真实姓名/昵称/标识符
@@ -461,10 +477,23 @@ class UnifiedReportGenerator:
         member_map = self._load_wechat_group_member_counts()
 
         _p(5, f"正在读取消息数据 0 / {total_count:,} 条")
+        # 大时间跨度时按时间索引回表属于随机访问，全表顺序扫描反而更快；
+        # 用 sqlite_stat1 估算表行数（缺失时退回索引扫描），超过一半行才启用全表扫描。
+        scan_hint = ''
+        if total_count:
+            try:
+                stat_row = conn.execute(
+                    "SELECT stat FROM sqlite_stat1 WHERE tbl='chat_messages' AND idx IS NOT NULL LIMIT 1"
+                ).fetchone()
+                est_rows = int(str(stat_row[0]).split()[0]) if stat_row and stat_row[0] else 0
+                if est_rows and total_count > est_rows * 0.55:
+                    scan_hint = ' NOT INDEXED'
+            except Exception:
+                scan_hint = ''
         query = f'''
             SELECT cm.id, cm.user_id, cm.chat_type, cm.chat_name, cm.sender_id, cm.message,
                    cm.timestamp, cm.message_type, cm.platform, {_WECHAT_SELF_SQL}
-            FROM chat_messages cm
+            FROM chat_messages cm{scan_hint}
             WHERE cm.timestamp >= ? AND cm.timestamp < date(?, '+1 day')
         '''
         cursor.execute(query, (start_datetime, end_datetime))
@@ -531,8 +560,6 @@ class UnifiedReportGenerator:
             platform_count[platform] = platform_count.get(platform, 0) + 1
             chat_type_count[chat_type] = chat_type_count.get(chat_type, 0) + 1
             if chat_type == 'group':
-                ts = row[6] or ''
-                date = ts[:10]
                 g = groups.get(uid)
                 if g is None:
                     friend_name = info[0] or info[1] or '未知用户'
@@ -544,7 +571,7 @@ class UnifiedReportGenerator:
                         'db_member_count': int(member_map.get(ident) or 0),
                         'speakers': set(), 'total_messages': 0, 'total_words': 0,
                         'my_messages': 0, 'my_words': 0,
-                        'dates': set(), 'my_dates': set(), 'daily_my': Counter(), 'hourly_my': Counter()
+                        'my_dates': set(), 'daily_my': Counter(), 'hourly_my': Counter()
                     }
                     groups[uid] = g
                 sender = (row[4] or '').strip()
@@ -552,9 +579,10 @@ class UnifiedReportGenerator:
                     g['speakers'].add(sender)
                 g['total_messages'] += 1
                 g['total_words'] += wc
-                if date:
-                    g['dates'].add(date)
                 if is_self:
+                    # 仅本人消息需要日期/小时维度统计，群聊全量消息无需再切片日期
+                    ts = row[6] or ''
+                    date = ts[:10]
                     g['my_messages'] += 1
                     g['my_words'] += wc
                     if date:
@@ -613,6 +641,11 @@ class UnifiedReportGenerator:
                 if pct != last_pct:
                     last_pct = pct
                     _p(pct, f"正在整理计入统计的消息 {len(scoped):,} 条...")
+
+        # 全表扫描按 rowid 顺序返回，与按 timestamp 索引扫描顺序不同；
+        # 统一按时间排序，保证词云抽样位置与并列项（挚友/最长消息等）的选取结果稳定可复现。
+        if scoped:
+            scoped.sort(key=lambda m: m['timestamp'] or '')
 
         group_summary = self._summarize_group_scope(
             groups, threshold, my_private_self, excluded_other, large_ids, len(scoped))
@@ -744,13 +777,15 @@ class UnifiedReportGenerator:
         # 权重按各任务典型耗时（基础 0.5s / 时间 0.7s / 社交 0.2s / 深度 3.6s）估算，
         # 使完成时的百分比与已消耗的真实工作量对应。
         deep_weight = 36.0
-        done_other_weight = 14.0
+        done_weight = 0.0
 
         deep_progress = None
         if progress is not None:
             def deep_progress(frac, message=None):
                 frac = min(max(float(frac), 0.0), 1.0)
-                pct = base_pct + int(round(span_pct * (done_other_weight + deep_weight * frac) / total_weight))
+                # 只把“已完成任务权重 + 深度分析自身进度（0.98 封顶，留给完成事件）”计入，
+                # 避免其他任务尚未结束时百分比提前跳到深度分析的后期区间。
+                pct = base_pct + int(round(span_pct * (done_weight + deep_weight * frac) / total_weight))
                 progress(pct, message or "正在提取词云与高频词...")
 
         analysis_tasks = [
@@ -763,7 +798,6 @@ class UnifiedReportGenerator:
         total_tasks = len(analysis_tasks)
         combined_results: Dict[str, Any] = {}
         completed_tasks = 0
-        done_weight = 0.0
 
         with ThreadPoolExecutor(max_workers=total_tasks, thread_name_prefix='ReportAnalyze') as executor:
             future_map = {}
@@ -829,8 +863,6 @@ class UnifiedReportGenerator:
             if msg.get('chat_type') != 'group':
                 continue
             uid = msg.get('user_id')
-            ts = str(msg.get('timestamp') or '')
-            date = ts[:10]
             wc = int(msg.get('word_count') or 0)
             g = groups.get(uid)
             if g is None:
@@ -842,7 +874,7 @@ class UnifiedReportGenerator:
                     'db_member_count': int(member_map.get(ident) or 0),
                     'speakers': set(), 'total_messages': 0, 'total_words': 0,
                     'my_messages': 0, 'my_words': 0,
-                    'dates': set(), 'my_dates': set(), 'daily_my': Counter(), 'hourly_my': Counter()
+                    'my_dates': set(), 'daily_my': Counter(), 'hourly_my': Counter()
                 }
                 groups[uid] = g
             sender = str(msg.get('sender_id') or '').strip()
@@ -850,10 +882,10 @@ class UnifiedReportGenerator:
                 g['speakers'].add(sender)
             g['total_messages'] += 1
             g['total_words'] += wc
-            if date:
-                g['dates'].add(date)
             is_self = bool(msg.get('_is_self'))
             if is_self:
+                ts = str(msg.get('timestamp') or '')
+                date = ts[:10]
                 g['my_messages'] += 1
                 g['my_words'] += wc
                 if date:
