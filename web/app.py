@@ -78,13 +78,15 @@ def _warm_avatar_cache_in_background():
 
 
 def _warm_runtime_caches():
-    """启动后预热关键词分词进程池（延迟后台执行，避免和首屏请求抢 CPU）。"""
+    """启动后预热关键词分词进程池与消息扫描进程池（延迟后台执行，避免和首屏请求抢 CPU）。"""
     try:
         time.sleep(3)
+        from utils.message_scan import warmup_scan_pool
+        warmup_scan_pool()
         from analyzers.keyword_utils import warmup_keyword_pool
         warmup_keyword_pool()
     except Exception as exc:
-        import_logger.log_system_event('关键词进程池预热异常', str(exc))
+        import_logger.log_system_event('进程池预热异常', str(exc))
 
 
 def init_app():

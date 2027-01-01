@@ -155,7 +155,10 @@ def _clean_tokenize_parallel(items: List[Any], max_chars: int, on_progress=None)
     on_progress(frac, message) 在每完成一个分片时回调。
     """
     workers = min(_KW_WORKERS, max(1, len(items) // 200))
-    chunks = _split_chunks(items, workers)
+    # 分片数取进程数的 3 倍：各分片抽样后的字符量差异可达 2 倍（见 sample_items 的步长估算），
+    # 细粒度分片由进程池动态调度，明显缩短慢分片造成的长尾（12 片 1.9s → 36 片 1.5s）。
+    n_chunks = min(workers * 3, max(1, len(items) // 100))
+    chunks = _split_chunks(items, n_chunks)
     per_budget = max(1, int(max_chars / max(1, len(chunks)))) if max_chars else 0
     pool = _get_kw_pool()
     futures = [pool.submit(_kw_worker_clean_tokenize, (chunk, per_budget)) for chunk in chunks]

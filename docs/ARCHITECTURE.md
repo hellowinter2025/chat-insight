@@ -196,7 +196,9 @@ ChatInsight/
 │   ├── progress_tracker.py     # 任务进度（轮询，单调不回退 + 终态保护）
 │   ├── thread_pool.py          # 线程池
 │   ├── text_clean.py           # 词云文本清洗与确定性抽样（主进程/分词子进程共用）
-│   └── keyword_worker.py       # jieba 分词子进程 Worker（清洗 + 分词分片）
+│   ├── keyword_worker.py       # jieba 分词子进程 Worker（清洗 + 分词分片）
+│   ├── report_accumulators.py  # 基础统计/时间分布可合并累加器（读取子进程与分析阶段共用）
+│   └── message_scan.py         # 消息并行扫描（主键分区两阶段 + 常驻进程池，口径判定唯一实现）
 ├── web/
 │   ├── app.py                  # Flask 应用、页面路由、全部 REST API
 │   └── ai_routes.py            # AI 配置/测试/模板/状态蓝图
@@ -467,11 +469,15 @@ flowchart LR
 - **参数**：`start_date`、`end_date`、`ranking_limit`（1–100，默认 20）、`enable_ai`、`type`。
 - **阶段**（括号内为 `ProgressTracker` 上报的进度区间，均带真实计数/阶段文案）：
   1. 校验参数 → `ProgressTracker` 建任务（0–1%）；
-  2. 读取本人标识与群成员快照（4%）；
-  3. `_load_personal_messages` 读取消息（5–44%，按 `fetchmany(65536)` 实时上报 `已读取 / 总数`）：不 JOIN `users`、不取 `raw_data`，微信「是否本人发送」在 SQL 内用 `instr` 判定（与 Python 规则逐条核对 0 差异）；报告连接按物理内存自适应放大 SQLite 页缓存/mmap（≥24GB 时 1GB / 2GB），时间跨度覆盖 `sqlite_stat1` 估算行数一半以上时改用 `NOT INDEXED` 全表顺序扫描（年度报告读取约省 1.5s）；
-  4. **群聊口径**（47–56%）：自己在群里发的消息**全部计入**；他人发送的消息：群成员数 ≤ 80 的小群计入，> 80 大群不计入总览与曲线；同时累计 `group_analysis` 水群统计（水群条数、大群/小群分布等）；
-  5. 整理计入统计的消息为字典（56–66%，带已整理条数）；全表扫描结果按 `timestamp` 稳定排序，保证词云抽样位置与并列项选取可复现；
-  6. 并发执行各项分析（66–92%）：基础统计、时间分布、社交关系（好友排行、月度挚友、回复比、平均回复时长、连续聊天天数、最长连发等）、深度统计（含词云清洗/分词，按分片上报子进度）；完成进度按各任务耗时权重加权；
+  2. 读取本人标识、群成员快照与消息总数（1–4%）；
+  3. **并行加载**（`_load_personal_messages` → `utils/message_scan.py`，4–57%）：
+     - 按主键 `id` 区间切成 `进程数 × 3` 个分片（16 逻辑核 → 12 进程 × 36 片），交给常驻 `spawn` 进程池；消息数 < 15 万时或并行异常时回退单进程（`_load_personal_messages_serial`，两者结果逐条一致）；
+     - 第一阶段（4–8%）只读群聊 `user_id/sender_id` 得到各群去重发言人，全局判定大群（成员快照数或去重发言人数 > 80）；
+     - 第二阶段（8–57%，按已完成分片的实际行数上报 `已读取 / 总数`）读取全字段，在子进程内完成「是否本人（微信 `raw_data` 的 `instr` 判定 + QQ 本人号）→ 字数 → 群聊水合统计 → 基础统计与时间分布累加」，只为计入主统计的消息返回紧凑元组（大群他人消息只计数不返回）；子连接遇 WAL `readonly/locked` 瞬态错误会退避重试；
+     - 仍是不 JOIN `users`、不取回 `raw_data` 给主进程；报告主连接按物理内存自适应放大页缓存/mmap（32GB 机器 1GB / 2GB）；年度这类大跨度查询走 `NOT INDEXED` 全表顺序扫描（子进程共享 mmap 页）；
+  4. **群聊口径**（在子进程内完成）：自己在群里发的消息**全部计入**；他人发送的消息：群成员数 ≤ 80 的小群计入，> 80 大群不计入总览与曲线；同时累计 `group_analysis` 水群统计（水群条数、大群/小群分布等）；
+  5. 主进程合并分片结果（58–66%）：按时间稳定排序后构建计入统计的消息字典（带已计入条数），汇总水群统计；基础统计与时间分布已由子进程并行算完（`utils/report_accumulators.py` 的 `BasicAccumulator` / `TimeAccumulator`，与单进程分析函数共用同一实现，逐字段一致）；
+  6. 并发执行剩余分析（66–92%）：社交关系（好友排行、月度挚友、回复比、平均回复时长、连续聊天天数、最长连发等）、深度统计（含词云清洗/分词，按分片上报子进度）；完成进度按剩余任务耗时权重加权，进度百分比单调递增；
   7. `_aggregate_results` 汇总为报告 JSON，写入 `reports` 表，`complete(task_id, report_id)`（92–100%）。
 - **进度语义**：`ProgressTracker.update` 保证百分比只增不减（取 `max(当前, 新值)` 并钳制在 0–100），任务进入 `completed/failed/cancelled` 终态后拒绝任何后续覆盖，前端不会出现进度倒退或“完成后又回到处理中”。
 - **兼容**：旧的 `_load_messages` + `_apply_group_scope` 仍保留（供旧调用/脚本使用），其口径与新路径一致。
@@ -550,7 +556,7 @@ flowchart LR
 - `analyzers/keyword_utils.py`：
   - `clean_message_for_keywords`（实现位于 `utils/text_clean.py`，供子进程复用）：去 URL、表情符号、@、纯数字、标点等噪声；
   - `extract_keywords_from_texts` / `count_keywords_from_texts` / `extract_keywords_for_groups`（支持 `on_progress(fraction, message)` 进度回调）；
-  - 大文本走 `_clean_tokenize_parallel`：按总字符数均衡切分 ≤ `_KW_WORKERS` 个分片，子进程内一次完成「清洗 → 抽样 → 分词 → 统计」，父进程合并计数并回调分片进度；单进程/小数据自动回退；`_KW_WORKERS = min(12, max(2, cpu_count))`（16 逻辑核用 12 个分词进程，留 4 个给主进程/分析线程/系统，峰值约 12 核占用）；
+  - 大文本走 `_clean_tokenize_parallel`：切成 `_KW_WORKERS × 3` 个分片（本机 12 进程 × 36 片，至少 100 条/片）由常驻进程池动态调度，子进程内一次完成「清洗 → 抽样 → 分词 → 统计」，父进程合并计数并回调分片进度；分片粒度细于进程数可缓解按字符抽样导致的长尾（12 片 1.92s → 36 片 1.53s）；单进程/小数据自动回退；`_KW_WORKERS = min(12, max(2, cpu_count))`（16 逻辑核用 12 个分词进程，留 4 个给主进程/分析线程/系统）；
   - `clean_keyword_list` / `clean_report_wordclouds`：过滤无意义词与历史脏词；
   - `warmup_keyword_pool`：启动预热。
 - `utils/keyword_worker.py`：仅依赖标准库 + jieba 的子进程 Worker，主进程通过常驻 `ProcessPoolExecutor` 分发「清洗 + 分词」分片，避免 GIL 阻塞 Flask 请求；文本超约 100 万字符时按字符位置确定性均匀抽样统计。
@@ -801,7 +807,10 @@ AI 配置保存在 `ai_config.json`（`api_key` / `model` / `base_url`），同�
 | 报告读取不 JOIN `users`、不取 `raw_data`，微信本人判定下推 SQL（`instr`） | 年度个人报告 142 万行读取由 ~10s 降到 ~5.5s，且不解析 39 万条 `raw_data` |
 | 读取 + 群聊口径 + 字典构建合并为 `_load_personal_messages` 单流程 | 省去旧 `_load_messages` + `_apply_group_scope` 的重复遍历（约省 3s） |
 | 报告连接自适应大页缓存 + mmap（32GB 机器 1GB / 2GB）+ 大跨度 `NOT INDEXED` 全表扫描 + 仅统计本人消息日期 | 年度读取再省 ~1.5s；群聊全量消息不再做 `ts[:10]` 切片与日期集合写入 |
-| 词云「清洗 + 分词」分片并行（常驻进程池，16 逻辑核用 12 进程） | 8 核下深度统计从 ~6.6s 降到 ~4.5s；12 进程较 8 进程词云阶段再降 ~0.9s（top 词 50 个中 48~50 个一致） |
+| 词云「清洗 + 分词」分片并行（常驻进程池，16 逻辑核用 12 进程，每进程 3 片动态调度） | 8 核下深度统计从 ~6.6s 降到 ~4.5s；12 进程较 8 进程词云阶段再降 ~0.9s（top 词 50 个中 48~50 个一致）；36 片较 12 片再降 ~0.4s |
+| 个人报告读取按主键 id 等宽分区，12 进程并行扫描（`utils/message_scan.py`） | 阶段一 `scan_group_speakers` 取 `(user_id, sender_id)` 建集合判大群（约 0.3s，不做 SQL `GROUP BY`），阶段二 `scan_range` 18 参数读全字段、子进程内完成本人判定/字数/群聊口径/统计累加，只回传计入主统计的元组；142 万行读取 6.4s → 热态 ~1.8s、冷态 ~2.1s；WAL 并发 `readonly/locked` 用 `_with_retry` 退避重试 4 次，失败自动回退单进程 `_load_personal_messages_serial`；`PARALLEL_MIN_ROWS = 150_000` 以下不走并行 |
+| 可合并累加器 `BasicAccumulator` / `TimeAccumulator`（`utils/report_accumulators.py`） | 基础统计与时间分布在读取子进程内顺手累加，主进程只合并 state；分析阶段不再起这两个线程（省去 0.45s + 0.52s GIL 争用），输出与原逐条实现逐字段一致 |
+| 分析阶段 `precomputed` 直用 + 线程池只提交剩余任务，进度权重按剩余任务归一化 | 个人报告分析由 3.86s 降到 ~2.9s（仅社交关系 + 深度统计/词云），66–92% 进度按真实权重推进 |
 | 头像目录按 `users` 表签名缓存（TTL 600s）而非 60s 纯时间缓存 | 报告聚合阶段头像目录只在用户表变化后重建（一次约 1s），不再每次空闲 60s 后重复重建 |
 | 本人标识 `_self_sender_ids` 纯时间缓存 300s | 避免每次生成报告重复扫描百万行或断言 `data_version` 失效 |
 | 内存上限：最长消息 Top10 用 `heapq` 代替全量排序 | 避免对 32 万条消息排序 |
